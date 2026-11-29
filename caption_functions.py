@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-from typing import List, Optional
-
 
 try:
     import regex as re
@@ -20,13 +18,13 @@ mention_regex = re.compile(
 )
 
 
-def caption_hashtags(caption: Optional[str]) -> List[str]:
+def caption_hashtags(caption: str | None) -> list[str]:
     if caption is None:
         return []
     return hashtag_regex.findall(caption)
 
 
-def caption_mentions(caption: Optional[str]) -> List[str]:
+def caption_mentions(caption: str | None) -> list[str]:
     if caption is None:
         return []
     return mention_regex.findall(caption)

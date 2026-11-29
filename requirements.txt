@@ -1,3 +1,0 @@
-instagrapi~=2.0.1
-Pillow~=10.1.0
-python-telegram-bot[http2]~=20.7

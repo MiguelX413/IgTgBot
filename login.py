@@ -56,7 +56,7 @@ def login_user(cl: Client, username: str) -> None:
 
     if not login_via_session:
         password = input(f"Enter a password for instagram account {username}: ")
-        totp = input(f"Auth code, if applicable: ")
+        totp = input("Auth code, if applicable: ")
         try:
             logger.info(
                 "Attempting to login via username and password. username: %s", username

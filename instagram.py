@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import logging
 from types import TracebackType
-from typing import List, Optional, Set, Type, Union
 from uuid import uuid4
 
 from instagrapi import Client
@@ -21,7 +20,7 @@ from telegram import (
 from telegram.constants import MessageLimit
 from telegram.ext import CallbackContext
 
-from captions import MediaCaptions, UserCaptions, StoryCaptions
+from captions import MediaCaptions, StoryCaptions, UserCaptions
 from formatted_text import shorten_formatted_text
 from login import login_user
 
@@ -30,13 +29,13 @@ MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
 
 class InstagramHandler:
     client: Client
-    whitelist: Optional[Set[int]]
+    whitelist: set[int] | None
 
     def __init__(
         self,
-        ig_user: Optional[str],
-        whitelist: Optional[Set[int]],
-        delay_range: Optional[List[int]] = None,
+        ig_user: str | None,
+        whitelist: set[int] | None,
+        delay_range: list[int] | None = None,
     ) -> None:
         self.whitelist = whitelist
 
@@ -52,12 +51,12 @@ class InstagramHandler:
 
     def __exit__(
         self,
-        exc_type: Optional[Type[BaseException]],
-        exc_val: Optional[BaseException],
-        exc_tb: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
     ) -> None:
         """Legacy code"""
-        return None
+        return
 
     async def inlinequery(self, update: Update, context: CallbackContext) -> None:
         """Produces results for Inline Queries"""
@@ -91,7 +90,7 @@ class InstagramHandler:
         shortcode: str = update.inline_query.query
         media = self.client.media_info(self.client.media_pk_from_code(shortcode))
         logging.info(str(media.__dict__))
-        results: List[InlineQueryResult] = []
+        results: list[InlineQueryResult] = []
 
         post_captions = MediaCaptions(media)
         long = post_captions.long_caption()
@@ -103,9 +102,9 @@ class InstagramHandler:
                     results.append(
                         InlineQueryResultVideo(
                             id=str(uuid4()),
-                            video_url=node.video_url,
+                            video_url=str(node.video_url),
                             mime_type="video/mp4",
-                            thumbnail_url=node.thumbnail_url,
+                            thumbnail_url=str(node.thumbnail_url),
                             title="Video",
                             caption=short.text,
                             caption_entities=short.entities,
@@ -116,8 +115,8 @@ class InstagramHandler:
                     results.append(
                         InlineQueryResultPhoto(
                             id=str(uuid4()),
-                            photo_url=node.thumbnail_url,
-                            thumbnail_url=node.thumbnail_url,
+                            photo_url=str(node.thumbnail_url),
+                            thumbnail_url=str(node.thumbnail_url),
                             title="Photo",
                             caption=short.text,
                             caption_entities=short.entities,
@@ -131,7 +130,7 @@ class InstagramHandler:
                             short.text,
                             entities=short.entities,
                         ),
-                        thumbnail_url=node.thumbnail_url,
+                        thumbnail_url=str(node.thumbnail_url),
                     )
                 )
 
@@ -142,8 +141,8 @@ class InstagramHandler:
                     InlineQueryResultVideo(
                         id=str(uuid4()),
                         title="Video",
-                        video_url=media.video_url,
-                        thumbnail_url=media.thumbnail_url,
+                        video_url=str(media.video_url),
+                        thumbnail_url=str(media.thumbnail_url),
                         mime_type="video/mp4",
                         caption=short.text,
                         caption_entities=short.entities,
@@ -155,8 +154,8 @@ class InstagramHandler:
                     InlineQueryResultPhoto(
                         id=str(uuid4()),
                         title="Photo",
-                        photo_url=media.thumbnail_url,
-                        thumbnail_url=media.thumbnail_url,
+                        photo_url=str(media.thumbnail_url),
+                        thumbnail_url=str(media.thumbnail_url),
                         caption=short.text,
                         caption_entities=short.entities,
                     )
@@ -169,7 +168,7 @@ class InstagramHandler:
                         short.text,
                         entities=short.entities,
                     ),
-                    thumbnail_url=media.thumbnail_url,
+                    thumbnail_url=str(media.thumbnail_url),
                 )
             )
         await update.inline_query.answer(results, cache_time=21600, is_personal=False)
@@ -185,12 +184,12 @@ class InstagramHandler:
             (update.message.from_user is not None)
             and (update.message.from_user.id not in self.whitelist)
         ):
-            await update.message.reply_text("Unauthorized user", quote=True)
+            await update.message.reply_text("Unauthorized user", do_quote=True)
             return
 
         if (context.args is None) or (len(context.args) < 1):
             await update.message.reply_text(
-                "Please run the command with a shortcode.", quote=True
+                "Please run the command with a shortcode.", do_quote=True
             )
             return
 
@@ -198,7 +197,7 @@ class InstagramHandler:
         is_ig_post: bool = True
 
         if not is_ig_post:
-            await update.message.reply_text("Not an Instagram post", quote=True)
+            await update.message.reply_text("Not an Instagram post", do_quote=True)
             return
         media = self.client.media_info(self.client.media_pk_from_code(shortcode))
         logging.info(str(media.__dict__))
@@ -207,20 +206,15 @@ class InstagramHandler:
         long = post_captions.long_caption()
 
         if media.media_type == 8:  # Album
-            media_group: List[
-                Union[
-                    InputMediaAudio,
-                    InputMediaDocument,
-                    InputMediaPhoto,
-                    InputMediaVideo,
-                ]
+            media_group: list[
+                InputMediaAudio | InputMediaDocument | InputMediaPhoto | InputMediaVideo
             ] = []
             for counter, node in enumerate(media.resources):
                 short = post_captions.short_caption(counter)
                 if node.video_url is not None:
                     media_group.append(
                         InputMediaVideo(
-                            media=node.video_url,
+                            media=str(node.video_url),
                             caption=short.text,
                             caption_entities=short.entities,
                         )
@@ -228,17 +222,17 @@ class InstagramHandler:
                 else:
                     media_group.append(
                         InputMediaPhoto(
-                            media=node.thumbnail_url,
+                            media=str(node.thumbnail_url),
                             caption=short.text,
                             caption_entities=short.entities,
                         )
                     )
             for input_medium in media_group:
                 logging.info(input_medium)
-            media_reply: Optional[Message] = (
+            media_reply: Message | None = (
                 await update.message.reply_media_group(
                     media=media_group,
-                    quote=True,
+                    do_quote=True,
                 )
             )[-1]
 
@@ -246,8 +240,8 @@ class InstagramHandler:
             short = shorten_formatted_text(long)
             if (media.media_type == 2) and (media.video_url is not None):
                 media_reply = await update.message.reply_video(
-                    video=media.video_url,
-                    quote=True,
+                    video=str(media.video_url),
+                    do_quote=True,
                     caption=short.text,
                     caption_entities=short.entities,
                 )
@@ -257,11 +251,11 @@ class InstagramHandler:
                     logging.info("Post type irregular: %s", media.media_type)
                     await update.message.reply_text(
                         f"Invalid type: {media.media_type}, will try to send as image.",
-                        quote=True,
+                        do_quote=True,
                     )
                 media_reply = await update.message.reply_photo(
-                    photo=media.thumbnail_url,
-                    quote=True,
+                    photo=str(media.thumbnail_url),
+                    do_quote=True,
                     caption=short.text,
                     caption_entities=short.entities,
                 )
@@ -273,7 +267,9 @@ class InstagramHandler:
                 and (len(post_captions.long_caption(0)) > MAX_CAPTION_LENGTH)
             )
         ):
-            await media_reply.reply_text(long.text, entities=long.entities, quote=True)
+            await media_reply.reply_text(
+                long.text, entities=long.entities, do_quote=True
+            )
 
     async def story_item(self, update: Update, context: CallbackContext) -> None:
         """Returns story items"""
@@ -287,24 +283,26 @@ class InstagramHandler:
             and (update.message.from_user is not None)
             and (update.message.from_user.id not in self.whitelist)
         ):
-            await update.message.reply_text("Unauthorized user", quote=True)
+            await update.message.reply_text("Unauthorized user", do_quote=True)
             return
 
         if (context.args is None) or (len(context.args) < 1):
             await update.message.reply_text(
-                "Please run the command with a storyitem ID.", quote=True
+                "Please run the command with a storyitem ID.", do_quote=True
             )
             return
 
         try:
             media_id: int = int(context.args[0])
         except ValueError:
-            await update.message.reply_text("Invalid storyitem ID.", quote=True)
+            await update.message.reply_text("Invalid storyitem ID.", do_quote=True)
             return
 
         is_ig_story_item: bool = True
         if not is_ig_story_item:
-            await update.message.reply_text("Not an Instagram story item", quote=True)
+            await update.message.reply_text(
+                "Not an Instagram story item", do_quote=True
+            )
             return
         story_item = self.client.story_info(str(media_id))
         logging.info(str(story_item.__dict__))
@@ -313,22 +311,24 @@ class InstagramHandler:
         short = story_item_captions.short_caption()
         if (story_item.media_type == 2) and (story_item.video_url is not None):
             first_reply = await update.message.reply_video(
-                video=story_item.video_url,
-                quote=True,
+                video=str(story_item.video_url),
+                do_quote=True,
                 caption=short.text,
                 caption_entities=short.entities,
             )
 
         else:
             first_reply = await update.message.reply_photo(
-                photo=story_item.thumbnail_url,
-                quote=True,
+                photo=str(story_item.thumbnail_url),
+                do_quote=True,
                 caption=short.text,
                 caption_entities=short.entities,
             )
         long = story_item_captions.long_caption()
         if len(long.text) > MAX_CAPTION_LENGTH:
-            await first_reply.reply_text(long.text, entities=long.entities, quote=True)
+            await first_reply.reply_text(
+                long.text, entities=long.entities, do_quote=True
+            )
 
     async def _profile(
         self, update: Update, context: CallbackContext, is_id: bool
@@ -344,17 +344,17 @@ class InstagramHandler:
             and (update.message.from_user is not None)
             and (update.message.from_user.id not in self.whitelist)
         ):
-            await update.message.reply_text("Unauthorized user", quote=True)
+            await update.message.reply_text("Unauthorized user", do_quote=True)
             return
         if (context.args is None) or (len(context.args) < 1):
             await update.message.reply_text(
-                "Please run the command with a profile username.", quote=True
+                "Please run the command with a profile username.", do_quote=True
             )
             return
         id_or_username = context.args[0]
         is_ig_profile: bool = True
         if not is_ig_profile:
-            await update.message.reply_text("Not an Instagram profile", quote=True)
+            await update.message.reply_text("Not an Instagram profile", do_quote=True)
             return
         user = (
             self.client.user_info(id_or_username)
@@ -366,14 +366,16 @@ class InstagramHandler:
         profile_captions = UserCaptions(user)
         short = profile_captions.short_caption()
         first_reply = await update.message.reply_photo(
-            photo=user.profile_pic_url,
-            quote=True,
+            photo=str(user.profile_pic_url),
+            do_quote=True,
             caption=short.text,
             caption_entities=short.entities,
         )
         long = profile_captions.long_caption()
         if len(long.text) > MAX_CAPTION_LENGTH:
-            await first_reply.reply_text(long.text, entities=long.entities, quote=True)
+            await first_reply.reply_text(
+                long.text, entities=long.entities, do_quote=True
+            )
 
     async def profile(self, update: Update, context: CallbackContext) -> None:
         """Returns Instagram profiles"""

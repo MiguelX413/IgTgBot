@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from typing import Dict, Optional, Set
 
 from instagrapi.types import Media, Story, User
 from telegram.constants import MessageEntityType
@@ -8,7 +7,7 @@ from caption_functions import caption_hashtags, caption_mentions
 from formatted_text import FormattedText, shorten_formatted_text
 from structures import find_occurrences, utf16len
 
-emojis: Dict[str, str] = {
+emojis: dict[str, str] = {
     "person": "👤",
     "location": "📍",
     "eyes": "👀",
@@ -25,7 +24,7 @@ class MediaCaptions:
         self._media = media
 
     def long_caption(
-        self, counter: Optional[int] = None, location: bool = True
+        self, counter: int | None = None, location: bool = True
     ) -> FormattedText:
         """Create a FormattedText object from a given post"""
         # Initializing
@@ -130,7 +129,7 @@ class MediaCaptions:
             )
 
             # Mentions in caption
-            mention_occurrences: Set[int] = set()
+            mention_occurrences: set[int] = set()
             for caption_mention in sorted(
                 set(caption_mentions(self._media.caption_text.lower())),
                 key=len,
@@ -149,7 +148,7 @@ class MediaCaptions:
                     mention_occurrences.add(mention_occurrence)
 
             # Hashtags in caption
-            hashtag_occurrences: Set[int] = set()
+            hashtag_occurrences: set[int] = set()
             for caption_hashtag in sorted(
                 set(caption_hashtags(self._media.caption_text.lower())),
                 key=len,
@@ -170,7 +169,7 @@ class MediaCaptions:
         return formatted_text
 
     def short_caption(
-        self, counter: Optional[int] = None, location: bool = True
+        self, counter: int | None = None, location: bool = True
     ) -> FormattedText:
         return shorten_formatted_text(self.long_caption(counter, location))
 
@@ -314,7 +313,7 @@ class UserCaptions:
             )
 
             # Mentions in biography
-            mention_occurrences: Set[int] = set()
+            mention_occurrences: set[int] = set()
             for caption_mention in sorted(
                 set(caption_mentions(self.user.biography.lower())),
                 key=len,
@@ -333,7 +332,7 @@ class UserCaptions:
                     mention_occurrences.add(mention_occurrence)
 
             # Hashtags in biography
-            hashtag_occurrences: Set[int] = set()
+            hashtag_occurrences: set[int] = set()
             for caption_hashtag in sorted(
                 set(caption_hashtags(self.user.biography.lower())),
                 key=len,

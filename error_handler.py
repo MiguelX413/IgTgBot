@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 from types import TracebackType
-from typing import Optional, Set, Type
 from uuid import uuid4
 
 from telegram import InlineQueryResultArticle, InputTextMessageContent, Update
@@ -8,9 +7,9 @@ from telegram.ext import CallbackContext
 
 
 class ErrorHandler:
-    whitelist: Optional[Set[int]]
+    whitelist: set[int] | None
 
-    def __init__(self, whitelist: Optional[Set[int]]) -> None:
+    def __init__(self, whitelist: set[int] | None) -> None:
         self.whitelist = whitelist
 
     def __enter__(self):
@@ -21,9 +20,9 @@ class ErrorHandler:
 
     def __exit__(
         self,
-        exc_type: Optional[Type[BaseException]],
-        exc_val: Optional[BaseException],
-        exc_tb: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
     ) -> None:
         return self.close()
 
@@ -44,7 +43,7 @@ class ErrorHandler:
                     and (update.message.from_user.id in self.whitelist)
                 )
             ):
-                await update.message.reply_text(exception_sting, quote=True)
+                await update.message.reply_text(exception_sting, do_quote=True)
 
             if (update.inline_query is not None) and (
                 (self.whitelist is None)

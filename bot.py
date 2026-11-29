@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import logging
 import os
-from typing import List, Optional, Set
 
 from telegram import Update
 from telegram.ext import (
@@ -18,17 +17,18 @@ from instagram import InstagramHandler
 async def start(update: Update, context: CallbackContext) -> None:
     if update.message is None:
         raise ValueError("Expected update.message to not be None.")
-    await update.message.reply_text("Hi, lmao", quote=True)
+    await update.message.reply_text("Hi, lmao", do_quote=True)
 
 
 def bot(
     token: str,
-    ig_user: Optional[str],
-    whitelist: Optional[Set[int]],
+    ig_user: str | None,
+    whitelist: set[int] | None,
 ) -> None:
-    with InstagramHandler(ig_user, whitelist) as instagram_handler, ErrorHandler(
-        whitelist
-    ) as error_handler:
+    with (
+        InstagramHandler(ig_user, whitelist) as instagram_handler,
+        ErrorHandler(whitelist) as error_handler,
+    ):
         application = Application.builder().token(token).build()
 
         application.add_error_handler(error_handler.error_handler)
@@ -73,7 +73,10 @@ def main() -> None:
         action="store_const",
         const=None,
         dest="whitelist",
-        help="Allow all Telegram Users to use this bot (This could cause rate limiting by Meta)",
+        help=(
+            "Allow all Telegram Users to use this bot "
+            "(This could cause rate limiting by Meta)"
+        ),
     )
     login = parser.add_mutually_exclusive_group(required=True)
     login.add_argument(
@@ -111,7 +114,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logging_handlers: List[logging.Handler] = []
+    logging_handlers: list[logging.Handler] = []
     do_rich = False
     if args.rich:
         try:
@@ -139,14 +142,14 @@ def main() -> None:
         logging.info("TG_TOKEN: %s", os.environ.get("TG_TOKEN"))
 
     if args.whitelist is None:
-        user_whitelist: Optional[Set[int]] = None
+        user_whitelist: set[int] | None = None
         logging.info("No authorized users specified")
     else:
         user_whitelist = set(args.whitelist)
         logging.info("Authorized users: %s", user_whitelist)
 
     bot(
-        os.environ.get("TG_TOKEN") if "TG_TOKEN" in os.environ else args.token,
+        os.environ["TG_TOKEN"] if "TG_TOKEN" in os.environ else args.token,
         args.ig_user,
         user_whitelist,
     )

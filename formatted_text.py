@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-from typing import List, Optional, Union, overload
+from typing import overload
 
 from telegram import MessageEntity, User
 from telegram.constants import MessageLimit
@@ -14,10 +14,10 @@ MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
 
 class FormattedText:
     text: str
-    _entities: List[MessageEntity]
+    _entities: list[MessageEntity]
 
     def __init__(
-        self, text: str = "", entities: Optional[List[MessageEntity]] = None
+        self, text: str = "", entities: list[MessageEntity] | None = None
     ) -> None:
         if entities is None:
             entities = []
@@ -29,7 +29,7 @@ class FormattedText:
         self._entities = entities
 
     @property
-    def entities(self) -> List[MessageEntity]:
+    def entities(self) -> list[MessageEntity]:
         return list(self._entities)
 
     def add_entity(
@@ -37,10 +37,10 @@ class FormattedText:
         type: str,  # pylint: disable=redefined-builtin
         offset: int,
         length: int,
-        url: Optional[str] = None,
-        user: Optional[User] = None,
-        language: Optional[str] = None,
-        custom_emoji_id: Optional[str] = None,
+        url: str | None = None,
+        user: User | None = None,
+        language: str | None = None,
+        custom_emoji_id: str | None = None,
     ) -> None:
         if (offset + length) > utf16len(self.text):
             raise InvalidMessageEntity
@@ -50,7 +50,7 @@ class FormattedText:
                 type=type,
                 offset=offset,
                 length=length,
-                url=url,
+                url=str(url) if url is not None else None,
                 user=user,
                 language=language,
                 custom_emoji_id=custom_emoji_id,
@@ -58,29 +58,27 @@ class FormattedText:
         )
 
     @overload
-    def append(self, text: str) -> None:
-        ...
+    def append(self, text: str) -> None: ...
 
     @overload
     def append(
         self,
         text: str,
         type: str,  # pylint: disable=redefined-builtin
-        url: Optional[str] = None,
-        user: Optional[User] = None,
-        language: Optional[str] = None,
-        custom_emoji_id: Optional[str] = None,
-    ) -> None:
-        ...
+        url: str | None = None,
+        user: User | None = None,
+        language: str | None = None,
+        custom_emoji_id: str | None = None,
+    ) -> None: ...
 
     def append(
         self,
         text: str,
-        type: Optional[str] = None,  # pylint: disable=redefined-builtin
-        url: Optional[str] = None,
-        user: Optional[User] = None,
-        language: Optional[str] = None,
-        custom_emoji_id: Optional[str] = None,
+        type: str | None = None,  # pylint: disable=redefined-builtin
+        url: str | None = None,
+        user: User | None = None,
+        language: str | None = None,
+        custom_emoji_id: str | None = None,
     ) -> None:
         if type is not None:
             self._entities.append(
@@ -88,7 +86,7 @@ class FormattedText:
                     type=type,
                     offset=utf16len(self.text),
                     length=utf16len(text),
-                    url=url,
+                    url=str(url) if url is not None else None,
                     user=user,
                     language=language,
                     custom_emoji_id=custom_emoji_id,
@@ -96,7 +94,7 @@ class FormattedText:
             )
         self.text += text
 
-    def append_text(self, text: Union[FormattedText, str]) -> FormattedText:
+    def append_text(self, text: FormattedText | str) -> FormattedText:
         """Append strings or instances of FormattedText"""
         if isinstance(text, str):
             self.text += text
@@ -119,7 +117,7 @@ class FormattedText:
 
         return self
 
-    def get_entities_at_offset(self, offset: int) -> List[MessageEntity]:
+    def get_entities_at_offset(self, offset: int) -> list[MessageEntity]:
         return [
             entity
             for entity in self._entities
@@ -130,7 +128,7 @@ class FormattedText:
             )
         ]
 
-    def __add__(self, other: Union[FormattedText, str]) -> FormattedText:
+    def __add__(self, other: FormattedText | str) -> FormattedText:
         if isinstance(other, str):
             return FormattedText(f"{self.text}{other}", self._entities)
 
@@ -154,7 +152,10 @@ class FormattedText:
         return len(self.text)
 
     def __repr__(self) -> str:
-        return f"{self.__class__.__name__}(text={self.text!r}, entities={self._entities!r})"
+        return (
+            f"{self.__class__.__name__}(text={self.text!r}, "
+            f"entities={self._entities!r})"
+        )
 
     def __str__(self) -> str:
         return self.text
@@ -166,7 +167,7 @@ def shorten_formatted_text(
     output_formatted_text = FormattedText()
 
     if len(formatted_text.text) > length:
-        output_formatted_text.text = f"{formatted_text.text[0: length - 1]}…"
+        output_formatted_text.text = f"{formatted_text.text[0 : length - 1]}…"
     else:
         output_formatted_text.text = formatted_text.text
 

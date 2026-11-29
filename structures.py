@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-from typing import Optional, Set
 from unicodedata import normalize as _uni_normalize
-
 
 # def parse_for_shortcodes(text: str) -> List[str]:
 #    return
@@ -12,9 +10,9 @@ def utf16len(string: str) -> int:
     return len(string.encode("UTF-16-le")) // 2
 
 
-def find_occurrences(string: str, substring: str) -> Set[int]:
+def find_occurrences(string: str, substring: str) -> set[int]:
     """Returns the multiple occurrences of a substring in a string"""
-    offsets: Set[int] = set()
+    offsets: set[int] = set()
     pos: int = string.find(substring)
     while pos != -1:
         offsets.add(pos)
@@ -27,7 +25,7 @@ def normalize(string: str) -> str:
     return _uni_normalize("NFC", string)
 
 
-def optional_normalize(string: Optional[str]) -> Optional[str]:
+def optional_normalize(string: str | None) -> str | None:
     """Return a normalized string or None if input is None"""
     if string is not None:
         return normalize(string)
