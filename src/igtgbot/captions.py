@@ -61,6 +61,18 @@ class MediaCaptions:
             formatted_text.append(f" {counter + 1}/{len(self._media.resources)}")
         formatted_text.append("\n")
 
+        if self._media.coauthor_producers:
+            formatted_text.append("Coauthors:")
+            for user in self._media.coauthor_producers:
+                formatted_text.append(" ")
+                formatted_text.append(
+                    f"@{user.username}",
+                    type=MessageEntityType.TEXT_LINK,
+                    url=f"https://instagram.com/{user.username}",
+                )
+                formatted_text.append(f" ({user.pk})")
+            formatted_text.append("\n")
+
         # Title
         if self._media.title not in (None, ""):
             formatted_text.append(f"{self._media.title}\n")
