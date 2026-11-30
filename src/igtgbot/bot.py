@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import logging
-import os
 
 from telegram import Update
 from telegram.ext import (
@@ -10,6 +9,7 @@ from telegram.ext import (
     InlineQueryHandler,
 )
 
+from igtgbot.config import load_config
 from igtgbot.error_handler import ErrorHandler
 from igtgbot.instagram import InstagramHandler
 
@@ -52,14 +52,12 @@ def main() -> None:
     import argparse
 
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description="Runs TG bot")
-    if "TG_TOKEN" not in os.environ:
-        parser.add_argument(
-            "token",
-            action="store",
-            type=str,
-            help="Telegram Token for the bot",
-        )
-    whitelist_group = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument(
+        "token",
+        nargs="?",
+        help="Telegram token (defaults to environment variables or secrets.py)",
+    )
+    whitelist_group = parser.add_mutually_exclusive_group()
     whitelist_group.add_argument(
         "--uid",
         action="append",
@@ -70,20 +68,16 @@ def main() -> None:
     )
     whitelist_group.add_argument(
         "--no-whitelist",
-        action="store_const",
-        const=None,
-        dest="whitelist",
+        action="store_true",
         help=(
             "Allow all Telegram Users to use this bot "
             "(This could cause rate limiting by Meta)"
         ),
     )
-    login = parser.add_mutually_exclusive_group(required=True)
+    login = parser.add_mutually_exclusive_group()
     login.add_argument(
         "--no-login",
-        action="store_const",
-        const=None,
-        dest="ig_user",
+        action="store_true",
         help="Runs without an Instagram account (Not recommended, quickly limited)",
     )
     login.add_argument(
@@ -92,7 +86,7 @@ def main() -> None:
         dest="ig_user",
         metavar="Instagram User",
         type=str,
-        help="Username through which Instaloader is ran",
+        help="Instagram username (overrides IG_USER in secrets.py)",
     )
     parser.add_argument(
         "--no-rich",
@@ -113,6 +107,16 @@ def main() -> None:
         help="Enabled Debugging mode",
     )
     args = parser.parse_args()
+    try:
+        config = load_config(
+            args.token,
+            ig_user=args.ig_user,
+            whitelist=args.whitelist,
+            no_login=args.no_login,
+            no_whitelist=args.no_whitelist,
+        )
+    except ValueError as error:
+        parser.error(str(error))
 
     logging_handlers: list[logging.Handler] = []
     do_rich = False
@@ -136,23 +140,14 @@ def main() -> None:
         handlers=logging_handlers,
     )
 
-    logging.info(args)
     logging.info("do_rich: %s", do_rich)
-    if "TG_TOKEN" in os.environ:
-        logging.info("TG_TOKEN: %s", os.environ.get("TG_TOKEN"))
 
-    if args.whitelist is None:
-        user_whitelist: set[int] | None = None
+    if config.whitelist is None:
         logging.info("No authorized users specified")
     else:
-        user_whitelist = set(args.whitelist)
-        logging.info("Authorized users: %s", user_whitelist)
+        logging.info("Authorized users: %s", config.whitelist)
 
-    bot(
-        os.environ["TG_TOKEN"] if "TG_TOKEN" in os.environ else args.token,
-        args.ig_user,
-        user_whitelist,
-    )
+    bot(config.token, config.ig_user, config.whitelist)
 
 
 if __name__ == "__main__":

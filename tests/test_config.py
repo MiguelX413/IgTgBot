@@ -1,0 +1,155 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from igtgbot.bot import main
+from igtgbot.config import load_config, load_token
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        environment = patch.dict(os.environ, {}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        cwd = patch("igtgbot.config.Path.cwd", return_value=self.directory)
+        cwd.start()
+        self.addCleanup(cwd.stop)
+
+    def test_reads_local_secrets_without_shadowing_standard_library(self):
+        import secrets
+
+        (self.directory / "secrets.py").write_text('TOKEN = "file-token"\n')
+        self.assertEqual(load_token(), "file-token")
+        self.assertTrue(callable(secrets.token_hex))
+
+    def test_environment_overrides_argument_and_file(self):
+        (self.directory / "secrets.py").write_text('TOKEN = "file-token"\n')
+        os.environ["TOKEN"] = "environment-token"
+        self.assertEqual(load_token("argument-token"), "environment-token")
+        os.environ["TG_TOKEN"] = "legacy-token"
+        self.assertEqual(load_token("argument-token"), "legacy-token")
+
+    def test_argument_overrides_file(self):
+        (self.directory / "secrets.py").write_text('TOKEN = "file-token"\n')
+        self.assertEqual(load_token("argument-token"), "argument-token")
+
+    def test_missing_or_invalid_token_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Missing Telegram token"):
+            load_token()
+        for value in ["None", "123", '"   "']:
+            with self.subTest(value=value):
+                (self.directory / "secrets.py").write_text(f"TOKEN = {value}\n")
+                with self.assertRaisesRegex(ValueError, "Missing Telegram token"):
+                    load_token()
+
+    def test_cli_uses_file_and_does_not_log_token(self):
+        (self.directory / "secrets.py").write_text('TOKEN = "private-test-token"\n')
+        arguments = ["igtgbot", "--no-login", "--uid", "123", "--no-rich"]
+        with (
+            patch("sys.argv", arguments),
+            patch("igtgbot.bot.bot") as run,
+            self.assertLogs(level="INFO") as logs,
+        ):
+            main()
+        run.assert_called_once_with("private-test-token", None, {123})
+        self.assertNotIn("private-test-token", "\n".join(logs.output))
+
+    def test_help_does_not_execute_secrets(self):
+        (self.directory / "secrets.py").write_text('raise RuntimeError("executed")\n')
+        with patch("sys.argv", ["igtgbot", "--help"]), patch("sys.stdout"):
+            with self.assertRaises(SystemExit) as exit:
+                main()
+        self.assertEqual(exit.exception.code, 0)
+
+    def test_cli_runs_with_only_secrets_settings(self):
+        (self.directory / "secrets.py").write_text(
+            'TOKEN = "file-token"\nIG_USER = "example"\nWHITELIST = {123, 456}\n'
+        )
+        with (
+            patch("sys.argv", ["igtgbot", "--no-rich"]),
+            patch("igtgbot.bot.bot") as run,
+        ):
+            main()
+        run.assert_called_once_with("file-token", "example", {123, 456})
+
+    def test_cli_overrides_username_and_whitelist(self):
+        (self.directory / "secrets.py").write_text(
+            'TOKEN = "file-token"\nIG_USER = "example"\nWHITELIST = {123}\n'
+        )
+        arguments = ["igtgbot", "--user", "other", "--uid", "456", "--uid", "789"]
+        with patch("sys.argv", arguments), patch("igtgbot.bot.bot") as run:
+            main()
+        run.assert_called_once_with("file-token", "other", {456, 789})
+        config = load_config(no_login=True, no_whitelist=True)
+        self.assertIsNone(config.ig_user)
+        self.assertIsNone(config.whitelist)
+
+    def test_missing_settings_require_explicit_options(self):
+        (self.directory / "secrets.py").write_text('TOKEN = "file-token"\n')
+        with self.assertRaisesRegex(ValueError, "IG_USER"):
+            load_config()
+        with self.assertRaisesRegex(ValueError, "WHITELIST"):
+            load_config(no_login=True)
+
+    def test_none_and_empty_whitelist_are_distinct(self):
+        for value, expected in [
+            ("None", None),
+            ("set()", set()),
+            ("[123, 123]", {123}),
+        ]:
+            with self.subTest(value=value):
+                (self.directory / "secrets.py").write_text(
+                    f'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {value}\n'
+                )
+                config = load_config()
+                self.assertIsNone(config.ig_user)
+                self.assertEqual(config.whitelist, expected)
+
+    def test_invalid_settings_are_rejected(self):
+        for setting in [
+            "IG_USER = 123",
+            'IG_USER = " "',
+            'WHITELIST = "123"',
+            "WHITELIST = {True}",
+            "WHITELIST = {-1}",
+            'WHITELIST = ["123"]',
+        ]:
+            with self.subTest(setting=setting):
+                (self.directory / "secrets.py").write_text(
+                    'TOKEN = "file-token"\nIG_USER = "example"\nWHITELIST = {123}\n'
+                    + setting
+                    + "\n"
+                )
+                with self.assertRaises(ValueError):
+                    load_config()
+
+    def test_cli_opt_out_flags_override_file(self):
+        (self.directory / "secrets.py").write_text(
+            'TOKEN = "file-token"\nIG_USER = "example"\nWHITELIST = {123}\n'
+        )
+        with (
+            patch("sys.argv", ["igtgbot", "--no-login", "--no-whitelist"]),
+            patch("igtgbot.bot.bot") as run,
+        ):
+            main()
+        run.assert_called_once_with("file-token", None, None)
+
+    def test_syntax_error_does_not_expose_secret(self):
+        (self.directory / "secrets.py").write_text('TOKEN = "private-test-token\n')
+        with (
+            patch("sys.argv", ["igtgbot"]),
+            patch("sys.stderr") as stderr,
+            patch("igtgbot.bot.bot") as run,
+        ):
+            with self.assertRaises(SystemExit) as exit:
+                main()
+        self.assertEqual(exit.exception.code, 2)
+        run.assert_not_called()
+        output = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("Invalid Python syntax in secrets.py at line 1", output)
+        self.assertNotIn("private-test-token", output)

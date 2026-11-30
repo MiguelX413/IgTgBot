@@ -8,12 +8,18 @@ Posts Instagram media to Telegram. Requires Python 3.14 and [uv](https://docs.as
 uv python install
 uv sync --locked --all-extras
 uv run igtgbot --help
-uv run igtgbot YOUR_TELEGRAM_TOKEN --uid YOUR_TELEGRAM_USER_ID --user YOUR_INSTAGRAM_USERNAME
+cp secrets.example.py secrets.py
+# Set TOKEN, IG_USER, and WHITELIST in secrets.py, then run:
+uv run igtgbot
 ```
 
 You can also run `uv run python -m igtgbot`. Run from the repository root to use its `session.json` and log file; installed copies use the directory you launch them from.
 
-Set `TG_TOKEN` instead of supplying the token argument if preferred. Instagram login prompts for credentials and saves a session in `session.json`. Use `--no-login` to skip Instagram login, or `--no-whitelist` to allow all Telegram users.
+The token is read from `TG_TOKEN` or `TOKEN` in the environment, then the optional token argument, then `TOKEN` in `secrets.py`, in that order. `secrets.py` is loaded from the directory you launch the bot from. It and `session.json` are ignored by Git.
+
+Set `IG_USER` to your Instagram username and `WHITELIST` to a set of Telegram user IDs, such as `{123456789, 987654321}`. `--user` and repeated `--uid` arguments override these settings. Set `IG_USER = None` to skip login or `WHITELIST = None` to allow everyone; an empty whitelist allows nobody. Missing settings require the corresponding CLI options.
+
+Instagram login prompts for credentials and saves a session in `session.json`. The `--no-login` and `--no-whitelist` flags override the file to skip login or allow everyone.
 
 Rich logging and expanded hashtag matching are optional. Install individual extras with `--extra rich` or `--extra regex`, or omit `--all-extras` for the base dependencies. Add `--no-dev` for deployment without development tools.
 
