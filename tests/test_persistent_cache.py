@@ -73,6 +73,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                 None,
                 {123},
                 instagram_request_interval=0,
+                instagram_cooldown=0,
                 cache_path=self.path,
                 media_dir=self.media_dir,
                 bot_id="bot-1",
@@ -178,6 +179,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                 None,
                 {123},
                 instagram_request_interval=0,
+                instagram_cooldown=0,
                 cache_path=self.path,
                 bot_id="bot-2",
             )
@@ -191,6 +193,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                     "another-account",
                     {123},
                     instagram_request_interval=0,
+                    instagram_cooldown=0,
                     cache_path=self.path,
                     bot_id="bot-1",
                 )

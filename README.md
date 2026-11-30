@@ -24,7 +24,7 @@ Token precedence is `TG_TOKEN` environment variable, `TOKEN` environment variabl
 
 Use `/help` in Telegram for commands and examples. Posts and Reels take shortcodes, not full URLs.
 
-`INSTAGRAM_REQUEST_INTERVAL` defaults to 10 seconds between lookups across all users, including CDN URL refreshes. Set it to `0` in `secrets.py` to disable. Cached replies can proceed while other lookups wait.
+`INSTAGRAM_REQUEST_INTERVAL` defaults to 10 seconds between lookups across all users, including CDN URL refreshes. Set it to `0` in `secrets.py` to disable. `INSTAGRAM_COOLDOWN` defaults to 300 seconds after Instagram throttles a request. Cached replies bypass both waits.
 
 Valid Instagram sessions are reused. Otherwise, login prompts for a hidden password and an optional auth code, saving `session.json` after success.
 

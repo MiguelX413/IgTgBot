@@ -6,6 +6,13 @@ from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
 import requests
+from instagrapi.exceptions import (
+    ClientError,
+    ClientThrottledError,
+    LoginRequired,
+    PleaseWaitFewMinutes,
+    RateLimitError,
+)
 from media_fixtures import download_response
 from telegram import InputMediaPhoto, User
 from telegram.ext import TypeHandler
@@ -340,3 +347,74 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("error=ConnectionError", output)
         self.assertNotIn("private-shortcode", output)
         self.assertNotIn("secret-url", output)
+
+    async def test_throttling_cooldown_is_shared_with_refreshes_and_bypassed_by_cache(
+        self,
+    ):
+        self.handler.instagram._cooldown = 10
+        self.client.media_info.side_effect = self.lookup
+        await self.handler.instagram.media_info("cached")
+        for error_type in [ClientThrottledError, PleaseWaitFewMinutes, RateLimitError]:
+            with self.subTest(error_type=error_type):
+                self.client.media_info.side_effect = error_type("limited")
+                with self.assertRaises(error_type):
+                    await self.handler.instagram.media_info("uncached")
+                throttled_at = self.now
+                self.sleep.reset_mock()
+                await self.handler.instagram.media_info("cached")
+                self.sleep.assert_not_called()
+                self.client.media_info.side_effect = self.lookup
+                await self.handler.instagram.url_refresher(("media", "cached"))(
+                    "post:1", "photo"
+                )
+                self.assertEqual(self.now, throttled_at + 10)
+                self.sleep.assert_awaited_once_with(10)
+
+    async def test_cooldown_wait_leaves_cached_replies_accessible(self):
+        self.handler.instagram._cooldown = 10
+        self.client.media_info.side_effect = self.lookup
+        await self.handler.instagram.media_info("cached")
+        self.client.media_info.side_effect = ClientThrottledError("limited")
+        with self.assertRaises(ClientThrottledError):
+            await self.handler.instagram.media_info("uncached")
+        waiting, release = asyncio.Event(), asyncio.Event()
+
+        async def wait(seconds):
+            waiting.set()
+            await release.wait()
+            self.advance(seconds)
+
+        self.sleep.side_effect = wait
+        self.client.media_info.side_effect = self.lookup
+        task = asyncio.create_task(self.handler.instagram.media_info("next"))
+        try:
+            await asyncio.wait_for(waiting.wait(), 1)
+            await asyncio.wait_for(self.handler.instagram.media_info("cached"), 1)
+            self.assertFalse(task.done())
+        finally:
+            release.set()
+            await asyncio.wait_for(task, 3)
+
+    async def test_authentication_errors_do_not_start_cooldown(self):
+        self.client.media_info.side_effect = LoginRequired("expired")
+        with self.assertRaises(LoginRequired):
+            await self.handler.instagram.media_info("a")
+        self.client.media_info.side_effect = self.lookup
+        await self.handler.instagram.media_info("b")
+        self.assertEqual(self.starts, [2])
+
+    async def test_http_429_starts_cooldown_and_zero_disables_it(self):
+        for cooldown in [10, 0]:
+            with self.subTest(cooldown=cooldown):
+                self.handler.instagram._cooldown = cooldown
+                failure = ClientError("limited")
+                failure.code = 429
+                self.client.media_info.side_effect = failure
+                with self.assertRaises(ClientError):
+                    await self.handler.instagram.url_refresher(("media", "a"))(
+                        "post:1", "photo"
+                    )
+                throttled_at = self.now
+                self.client.media_info.side_effect = self.lookup
+                await self.handler.instagram.media_info(f"next-{cooldown}")
+                self.assertEqual(self.now - throttled_at, max(cooldown, 2))

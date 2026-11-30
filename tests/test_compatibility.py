@@ -165,6 +165,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 cache_path=config.cache_path,
                 metadata_ttl=config.metadata_ttl,
                 instagram_request_interval=config.instagram_request_interval,
+                instagram_cooldown=config.instagram_cooldown,
                 media_retention=config.media_retention,
                 media_dir=config.media_dir,
                 bot_id="123456",

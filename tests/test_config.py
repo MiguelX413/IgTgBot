@@ -230,3 +230,17 @@ class ConfigTests(unittest.TestCase):
                 path.write_text(base + f"INSTAGRAM_REQUEST_INTERVAL = {value}\n")
                 with self.assertRaisesRegex(ValueError, "INSTAGRAM_REQUEST_INTERVAL"):
                     load_config()
+
+    def test_cooldown_configuration(self):
+        self.enterContext(patch("sys.dont_write_bytecode", True))
+        base = 'TOKEN = "token"\nIG_USER = None\nWHITELIST = None\n'
+        path = self.directory / "secrets.py"
+        path.write_text(base)
+        self.assertEqual(load_config().instagram_cooldown, 300)
+        for value in ["0", "30.5"]:
+            path.write_text(base + f"INSTAGRAM_COOLDOWN = {value}\n")
+            self.assertEqual(load_config().instagram_cooldown, float(value))
+        for value in ["-1", "True", 'float("nan")', 'float("inf")', '"300"']:
+            path.write_text(base + f"INSTAGRAM_COOLDOWN = {value}\n")
+            with self.assertRaisesRegex(ValueError, "INSTAGRAM_COOLDOWN"):
+                load_config()

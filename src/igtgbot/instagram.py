@@ -55,6 +55,7 @@ class InstagramHandler:
         media_dir: str | Path = "igtgbot-media",
         bot_id: str = "",
         instagram_request_interval: float = 10.0,
+        instagram_cooldown: float = 300.0,
     ) -> None:
         self.whitelist = whitelist
         self.instagram = InstagramClient(
@@ -66,6 +67,7 @@ class InstagramHandler:
             media_dir=media_dir,
             bot_id=bot_id,
             instagram_request_interval=instagram_request_interval,
+            instagram_cooldown=instagram_cooldown,
         )
 
     def __enter__(self):

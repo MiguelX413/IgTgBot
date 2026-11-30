@@ -47,6 +47,7 @@ class BotConfig:
     media_retention: int | None = 604800
     media_dir: str = "igtgbot-media"
     instagram_request_interval: float = 10.0
+    instagram_cooldown: float = 300.0
 
 
 def load_config(
@@ -92,6 +93,13 @@ def load_config(
         raise ValueError(
             "INSTAGRAM_REQUEST_INTERVAL must be finite nonnegative seconds."
         )
+    cooldown = getattr(secrets, "INSTAGRAM_COOLDOWN", 300.0)
+    if (
+        type(cooldown) not in (int, float)
+        or not math.isfinite(cooldown)
+        or cooldown < 0
+    ):
+        raise ValueError("INSTAGRAM_COOLDOWN must be finite nonnegative seconds.")
     cache_path = getattr(secrets, "CACHE_PATH", "igtgbot-cache.sqlite3")
     metadata_ttl = getattr(secrets, "METADATA_TTL", 600)
     # Legacy archiving had no expiry; only an explicit setting may change that.
@@ -119,4 +127,5 @@ def load_config(
         media_retention=media_retention,
         media_dir=media_dir,
         instagram_request_interval=request_interval,
+        instagram_cooldown=cooldown,
     )

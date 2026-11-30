@@ -43,6 +43,7 @@ class InstagramClient:
         media_dir: str | Path = "igtgbot-media",
         bot_id: str = "",
         instagram_request_interval: float = 10.0,
+        instagram_cooldown: float = 300.0,
     ) -> None:
         self.client = Client()
 
@@ -53,6 +54,8 @@ class InstagramClient:
         self.store = Cache(
             cache_path, (ig_user or "").casefold(), bot_id, media_dir, media_retention
         )
+        self._cooldown = instagram_cooldown
+        self._cooldown_until = 0.0
         self._request_interval = instagram_request_interval
         self._last_lookup: float | None = None
         self._lookup_lock = asyncio.Lock()
@@ -116,9 +119,13 @@ class InstagramClient:
         # caller's running lookup finishes before we calculate the next delay.
         remaining = await self.call(
             lambda: (
-                0
-                if self._last_lookup is None
-                else self._request_interval - (monotonic() - self._last_lookup)
+                max(
+                    self._cooldown_until,
+                    (self._last_lookup + self._request_interval)
+                    if self._last_lookup is not None
+                    else 0,
+                )
+                - monotonic()
             )
         )
         if remaining > 0:
@@ -131,6 +138,13 @@ class InstagramClient:
             try:
                 result = operation()
             except Exception as error:
+                if isinstance(
+                    error, (ClientThrottledError, PleaseWaitFewMinutes, RateLimitError)
+                ) or (isinstance(error, ClientError) and error.code == 429):
+                    self._cooldown_until = monotonic() + self._cooldown
+                    logger.warning(
+                        "Instagram throttled requests; cooldown=%.2fs", self._cooldown
+                    )
                 logger.warning(
                     "Instagram lookup failed: kind=%s refresh=%s "
                     "duration=%.2fs error=%s",
