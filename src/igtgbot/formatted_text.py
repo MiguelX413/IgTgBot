@@ -26,7 +26,7 @@ class FormattedText:
         for entity in entities:
             if (entity.offset + entity.length) > utf16len(self.text):
                 raise InvalidMessageEntity
-        self._entities = entities
+        self._entities = list(entities)
 
     @property
     def entities(self) -> list[MessageEntity]:
@@ -100,17 +100,9 @@ class FormattedText:
             self.text += text
 
         elif isinstance(text, FormattedText):
-            self_utf16len = utf16len(self.text)
+            shifted_entities = MessageEntity.shift_entities(self.text, text._entities)
             self.text += text.text
-            for entity in text._entities:
-                self.add_entity(
-                    type=entity.type,
-                    offset=self_utf16len + entity.offset,
-                    length=self_utf16len + entity.length,
-                    url=entity.url,
-                    user=entity.user,
-                    language=entity.language,
-                )
+            self._entities.extend(shifted_entities)
 
         else:
             raise TypeError("Expected text to be type str or FormattedText")
@@ -118,6 +110,7 @@ class FormattedText:
         return self
 
     def get_entities_at_offset(self, offset: int) -> list[MessageEntity]:
+        """Return entities covering a Python string index."""
         return [
             entity
             for entity in self._entities
@@ -129,24 +122,7 @@ class FormattedText:
         ]
 
     def __add__(self, other: FormattedText | str) -> FormattedText:
-        if isinstance(other, str):
-            return FormattedText(f"{self.text}{other}", self._entities)
-
-        elif isinstance(other, FormattedText):
-            self_utf16len = utf16len(self.text)
-            formatted_text = FormattedText(f"{self.text}{other.text}", self._entities)
-            for entity in other._entities:
-                formatted_text.add_entity(
-                    type=entity.type,
-                    offset=self_utf16len + entity.offset,
-                    length=self_utf16len + entity.length,
-                    url=entity.url,
-                    user=entity.user,
-                    language=entity.language,
-                )
-            return formatted_text
-
-        raise TypeError("Expected other to be type str or FormattedText")
+        return FormattedText(self.text, self._entities).append_text(other)
 
     def __len__(self) -> int:
         return len(self.text)
@@ -164,50 +140,22 @@ class FormattedText:
 def shorten_formatted_text(
     formatted_text: FormattedText, length: int = MAX_CAPTION_LENGTH
 ) -> FormattedText:
-    output_formatted_text = FormattedText()
+    """Limit characters, keeping entity offsets and lengths in UTF-16 units."""
+    if length < 0:
+        raise ValueError("length must not be negative")
+    if len(formatted_text) <= length:
+        return FormattedText(formatted_text.text, formatted_text.entities)
 
-    if len(formatted_text.text) > length:
-        output_formatted_text.text = f"{formatted_text.text[0 : length - 1]}…"
-    else:
-        output_formatted_text.text = formatted_text.text
-
-    for long_entity in list(formatted_text.entities):
-        if (
-            len(
-                formatted_text.text.encode("UTF-16-le")[
-                    0 : 2 * (long_entity.offset + long_entity.length)
-                ].decode("UTF-16-le")
-            )
-            > length
-        ):
-            if (
-                len(
-                    formatted_text.text.encode("UTF-16-le")[
-                        0 : 2 * long_entity.offset
-                    ].decode("UTF-16-le")
-                )
-                < length
-            ):
-                output_formatted_text.add_entity(
-                    type=long_entity.type,
-                    offset=long_entity.offset,
-                    length=utf16len(
-                        formatted_text.text[: length - 1]
-                        .encode("UTF-16-le")[2 * long_entity.offset :]
-                        .decode("UTF-16-le")
-                    ),
-                    url=long_entity.url,
-                    user=long_entity.user,
-                    language=long_entity.language,
-                )
-        else:
-            output_formatted_text.add_entity(
-                type=long_entity.type,
-                offset=long_entity.offset,
-                length=long_entity.length,
-                url=long_entity.url,
-                user=long_entity.user,
-                language=long_entity.language,
-            )
-
-    return output_formatted_text
+    prefix = formatted_text.text[: length - 1] if length else ""
+    entities = []
+    cutoff = utf16len(prefix)
+    for entity in formatted_text.entities:
+        if entity.offset >= cutoff:
+            continue
+        retained_length = min(entity.length, cutoff - entity.offset)
+        if retained_length <= 0:
+            continue
+        data = entity.to_dict()
+        data["length"] = retained_length
+        entities.append(MessageEntity.de_json(data))
+    return FormattedText(f"{prefix}…" if length else "", entities)
