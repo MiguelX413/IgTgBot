@@ -6,8 +6,12 @@ from instagrapi import exceptions as ig
 from telegram import InlineQueryResultArticle, InputTextMessageContent, Update
 from telegram.ext import CallbackContext
 
+from igtgbot.exceptions import MediaUnavailable
+
 
 def error_message(error: BaseException) -> str:
+    if isinstance(error, MediaUnavailable):
+        return "Instagram media is unavailable right now. Please try again later."
     if isinstance(error, ig.StoryNotFound):
         return (
             "Story not found. It may have expired or been deleted. Check the story ID."

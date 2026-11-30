@@ -358,10 +358,12 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         pruned = asyncio.Event()
         loop = asyncio.get_running_loop()
         original = handler._store.prune_media
+        expires_at = self.now + 1
 
         def prune():
             original()
-            loop.call_soon_threadsafe(pruned.set)
+            if self.now >= expires_at:
+                loop.call_soon_threadsafe(pruned.set)
 
         with patch.object(handler._store, "prune_media", side_effect=prune):
             try:

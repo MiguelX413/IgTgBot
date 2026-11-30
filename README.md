@@ -41,7 +41,7 @@ MEDIA_RETENTION = 7 * 24 * 60 * 60
 MEDIA_DIR = "igtgbot-media"
 ```
 
-Commands download and upload media, reusing Telegram file IDs on repeat sends. Rejected IDs trigger an upload from a retained file or a fresh download. Download failures fall back to URLs. Inline results use file IDs or URLs.
+Commands download and upload media, reusing Telegram file IDs on repeat sends. Rejected IDs trigger an upload from a retained file or a fresh download. Failed CDN downloads refresh Instagram metadata once and retry with the new URL before falling back to URLs. Missing media produces an unavailable reply; inline videos without thumbnails use a text result. Inline results use file IDs or URLs.
 
 `MEDIA_RETENTION` is measured from download time: `0` discards local files once prepared for upload, positive seconds retain them for that duration, and `None` keeps them forever. Cleanup runs at startup, before reuse, and periodically while running. Metadata and file IDs are retained independently, separated by Instagram account and Telegram bot respectively.
 

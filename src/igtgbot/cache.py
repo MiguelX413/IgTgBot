@@ -161,6 +161,8 @@ class Cache:
             ):
                 return Path(row[0])
             self.delete_media(key)
+        if not url:
+            raise ValueError("Instagram did not provide a media URL")
         self.media_dir.mkdir(parents=True, exist_ok=True)
         name = hashlib.sha256(json.dumps((self.account, *key)).encode()).hexdigest()
         destination = (

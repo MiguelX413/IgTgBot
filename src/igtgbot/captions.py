@@ -42,8 +42,11 @@ class MediaCaptions:
             media_url = (
                 node.video_url if node.video_url is not None else node.thumbnail_url
             )
-        formatted_text.append("Media", type=MessageEntityType.TEXT_LINK, url=media_url)
-        formatted_text.append("\n")
+        if media_url:
+            formatted_text.append(
+                "Media", type=MessageEntityType.TEXT_LINK, url=media_url
+            )
+            formatted_text.append("\n")
 
         # Posting account, post url, and counter
         formatted_text.append(
@@ -191,8 +194,11 @@ class StoryCaptions:
             if self._story.video_url is not None
             else self._story.thumbnail_url
         )
-        formatted_text.append("Media", type=MessageEntityType.TEXT_LINK, url=media_url)
-        formatted_text.append("\n")
+        if media_url:
+            formatted_text.append(
+                "Media", type=MessageEntityType.TEXT_LINK, url=media_url
+            )
+            formatted_text.append("\n")
 
         # Posting account and story item url
         formatted_text.append(
@@ -253,12 +259,13 @@ class UserCaptions:
         formatted_text = FormattedText()
 
         # URL to profile picture
-        formatted_text.append(
-            "Profile Picture",
-            type=MessageEntityType.TEXT_LINK,
-            url=self.user.profile_pic_url,
-        )
-        formatted_text.append("\n")
+        if self.user.profile_pic_url:
+            formatted_text.append(
+                "Profile Picture",
+                type=MessageEntityType.TEXT_LINK,
+                url=self.user.profile_pic_url,
+            )
+            formatted_text.append("\n")
 
         # Profile username and ID
         formatted_text.append(
