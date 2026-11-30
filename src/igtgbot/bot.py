@@ -10,7 +10,7 @@ from telegram.ext import (
     InlineQueryHandler,
 )
 
-from igtgbot.config import load_config
+from igtgbot.config import BotConfig, load_config
 from igtgbot.error_handler import ErrorHandler
 from igtgbot.instagram import InstagramHandler
 
@@ -36,31 +36,30 @@ async def set_commands(application: Application) -> None:
         logging.warning("Could not update the command menu: %s", error)
 
 
-def bot(
-    token: str,
-    ig_user: str | None,
-    whitelist: set[int] | None,
-) -> None:
+def build_application(
+    config: BotConfig,
+    instagram_handler: InstagramHandler,
+    error_handler: ErrorHandler,
+) -> Application:
+    application = (
+        Application.builder().token(config.token).post_init(set_commands).build()
+    )
+    application.add_error_handler(error_handler.error_handler)
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("p", instagram_handler.posts))
+    application.add_handler(CommandHandler("storyitem", instagram_handler.story_item))
+    application.add_handler(CommandHandler("profile", instagram_handler.profile))
+    application.add_handler(CommandHandler("profileid", instagram_handler.profile_id))
+    application.add_handler(InlineQueryHandler(instagram_handler.inlinequery))
+    return application
+
+
+def bot(config: BotConfig) -> None:
     with (
-        InstagramHandler(ig_user, whitelist) as instagram_handler,
-        ErrorHandler(whitelist) as error_handler,
+        InstagramHandler(config.ig_user, config.whitelist) as instagram_handler,
+        ErrorHandler(config.whitelist) as error_handler,
     ):
-        application = Application.builder().token(token).post_init(set_commands).build()
-
-        application.add_error_handler(error_handler.error_handler)
-
-        application.add_handler(CommandHandler("start", start))
-        application.add_handler(CommandHandler("p", instagram_handler.posts))
-        application.add_handler(
-            CommandHandler("storyitem", instagram_handler.story_item)
-        )
-        application.add_handler(CommandHandler("profile", instagram_handler.profile))
-        application.add_handler(
-            CommandHandler("profileid", instagram_handler.profile_id)
-        )
-
-        application.add_handler(InlineQueryHandler(instagram_handler.inlinequery))
-
+        application = build_application(config, instagram_handler, error_handler)
         application.run_polling()
 
 
@@ -163,7 +162,7 @@ def main() -> None:
     else:
         logging.info("Authorized users: %s", config.whitelist)
 
-    bot(config.token, config.ig_user, config.whitelist)
+    bot(config)
 
 
 if __name__ == "__main__":

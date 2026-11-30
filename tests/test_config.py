@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from igtgbot.bot import main
-from igtgbot.config import load_config, load_token
+from igtgbot.config import BotConfig, load_config, load_token
 
 
 class ConfigTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class ConfigTests(unittest.TestCase):
             self.assertLogs(level="INFO") as logs,
         ):
             main()
-        run.assert_called_once_with("private-test-token", None, {123})
+        run.assert_called_once_with(BotConfig("private-test-token", None, {123}))
         self.assertNotIn("private-test-token", "\n".join(logs.output))
 
     def test_help_does_not_execute_secrets(self):
@@ -75,7 +75,7 @@ class ConfigTests(unittest.TestCase):
             patch("igtgbot.bot.bot") as run,
         ):
             main()
-        run.assert_called_once_with("file-token", "example", {123, 456})
+        run.assert_called_once_with(BotConfig("file-token", "example", {123, 456}))
 
     def test_cli_overrides_username_and_whitelist(self):
         (self.directory / "secrets.py").write_text(
@@ -84,7 +84,7 @@ class ConfigTests(unittest.TestCase):
         arguments = ["igtgbot", "--user", "other", "--uid", "456", "--uid", "789"]
         with patch("sys.argv", arguments), patch("igtgbot.bot.bot") as run:
             main()
-        run.assert_called_once_with("file-token", "other", {456, 789})
+        run.assert_called_once_with(BotConfig("file-token", "other", {456, 789}))
         config = load_config(no_login=True, no_whitelist=True)
         self.assertIsNone(config.ig_user)
         self.assertIsNone(config.whitelist)
@@ -137,7 +137,7 @@ class ConfigTests(unittest.TestCase):
             patch("igtgbot.bot.bot") as run,
         ):
             main()
-        run.assert_called_once_with("file-token", None, None)
+        run.assert_called_once_with(BotConfig("file-token", None, None))
 
     def test_syntax_error_does_not_expose_secret(self):
         (self.directory / "secrets.py").write_text('TOKEN = "private-test-token\n')

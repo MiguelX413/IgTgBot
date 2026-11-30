@@ -8,9 +8,11 @@ from pydantic import HttpUrl
 from telegram import Message
 from telegram.constants import MessageEntityType
 from telegram.error import TelegramError
-from telegram.ext import Application, CommandHandler
+from telegram.ext import Application, CommandHandler, InlineQueryHandler
 
-from igtgbot.bot import bot, set_commands, start
+from igtgbot.bot import bot, build_application, set_commands, start
+from igtgbot.config import BotConfig
+from igtgbot.error_handler import ErrorHandler
 from igtgbot.formatted_text import FormattedText
 from igtgbot.instagram import InstagramHandler
 
@@ -95,19 +97,67 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
             await set_commands(application)
         self.assertIn("Could not update the command menu", logs.output[0])
 
-    def test_startup_registers_command_menu_hook(self):
+    def test_build_application_registers_handlers_without_starting(self):
+        config = BotConfig("123456:test-token", "example", {123})
+        instagram = create_autospec(InstagramHandler, instance=True)
+        errors = create_autospec(ErrorHandler, instance=True)
         with (
-            patch("igtgbot.instagram.Client"),
+            patch("igtgbot.bot.InstagramHandler") as constructor,
             patch.object(Application, "run_polling", autospec=True) as polling,
         ):
-            bot("123456:test-token", None, {123})
-        application = polling.call_args.args[0]
+            application = build_application(config, instagram, errors)
+        constructor.assert_not_called()
+        polling.assert_not_called()
+        self.assertEqual(application.bot.token, config.token)
         self.assertIs(application.post_init, set_commands)
+        handlers = application.handlers[0]
         commands = {
-            command
-            for handlers in application.handlers.values()
+            command: handler.callback
             for handler in handlers
             if isinstance(handler, CommandHandler)
             for command in handler.commands
         }
-        self.assertEqual(commands, {"start", "p", "storyitem", "profile", "profileid"})
+        self.assertEqual(
+            commands,
+            {
+                "start": start,
+                "p": instagram.posts,
+                "storyitem": instagram.story_item,
+                "profile": instagram.profile,
+                "profileid": instagram.profile_id,
+            },
+        )
+        self.assertEqual(
+            [
+                handler.callback
+                for handler in handlers
+                if isinstance(handler, InlineQueryHandler)
+            ],
+            [instagram.inlinequery],
+        )
+        self.assertIn(errors.error_handler, application.error_handlers)
+
+    def test_polling_runs_inside_handler_contexts(self):
+        config = BotConfig("123456:test-token", "example", {123})
+        with (
+            patch("igtgbot.bot.InstagramHandler") as instagram,
+            patch("igtgbot.bot.ErrorHandler") as errors,
+            patch("igtgbot.bot.build_application") as build,
+        ):
+
+            def check_contexts():
+                instagram.return_value.__exit__.assert_not_called()
+                errors.return_value.__exit__.assert_not_called()
+
+            build.return_value.run_polling.side_effect = check_contexts
+            bot(config)
+            instagram.assert_called_once_with("example", {123})
+            errors.assert_called_once_with({123})
+            build.assert_called_once_with(
+                config,
+                instagram.return_value.__enter__.return_value,
+                errors.return_value.__enter__.return_value,
+            )
+            build.return_value.run_polling.assert_called_once_with()
+            instagram.return_value.__exit__.assert_called_once()
+            errors.return_value.__exit__.assert_called_once()
