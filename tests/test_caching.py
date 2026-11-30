@@ -88,7 +88,11 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.client = client.return_value
         self.handler = self.enterContext(
             InstagramHandler(
-                None, {123}, cache_path=":memory:", media_dir=self.media_dir
+                None,
+                {123},
+                instagram_request_interval=0,
+                cache_path=":memory:",
+                media_dir=self.media_dir,
             )
         )
         self.client.media_info.return_value = post()
@@ -187,7 +191,11 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_caches_are_not_shared_between_handlers(self):
         other = self.enterContext(
             InstagramHandler(
-                None, {123}, cache_path=":memory:", media_dir=self.media_dir
+                None,
+                {123},
+                instagram_request_interval=0,
+                cache_path=":memory:",
+                media_dir=self.media_dir,
             )
         )
         await self.handler._media_info("code")

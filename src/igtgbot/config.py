@@ -1,3 +1,4 @@
+import math
 import os
 from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
@@ -45,6 +46,7 @@ class BotConfig:
     metadata_ttl: int = 600
     media_retention: int | None = 604800
     media_dir: str = "igtgbot-media"
+    instagram_request_interval: float = 10.0
 
 
 def load_config(
@@ -81,6 +83,15 @@ def load_config(
         or any(type(user) is not int or user <= 0 for user in users)
     ):
         raise ValueError("WHITELIST must be a collection of positive user IDs or None.")
+    request_interval = getattr(secrets, "INSTAGRAM_REQUEST_INTERVAL", 10.0)
+    if (
+        type(request_interval) not in (int, float)
+        or not math.isfinite(request_interval)
+        or request_interval < 0
+    ):
+        raise ValueError(
+            "INSTAGRAM_REQUEST_INTERVAL must be finite nonnegative seconds."
+        )
     cache_path = getattr(secrets, "CACHE_PATH", "igtgbot-cache.sqlite3")
     metadata_ttl = getattr(secrets, "METADATA_TTL", 600)
     # Legacy archiving had no expiry; only an explicit setting may change that.
@@ -107,4 +118,5 @@ def load_config(
         metadata_ttl=metadata_ttl,
         media_retention=media_retention,
         media_dir=media_dir,
+        instagram_request_interval=request_interval,
     )

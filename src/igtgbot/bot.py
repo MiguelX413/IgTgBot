@@ -74,6 +74,7 @@ def build_application(
     application = (
         Application.builder()
         .token(config.token)
+        .concurrent_updates(True)
         .post_init(initialize)
         .post_shutdown(shutdown)
         .build()
@@ -95,6 +96,7 @@ def bot(config: BotConfig) -> None:
         config.whitelist,
         cache_path=config.cache_path,
         metadata_ttl=config.metadata_ttl,
+        instagram_request_interval=config.instagram_request_interval,
         media_retention=config.media_retention,
         media_dir=config.media_dir,
         bot_id=config.token.split(":", 1)[0],

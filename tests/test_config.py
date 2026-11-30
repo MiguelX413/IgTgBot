@@ -214,3 +214,19 @@ class ConfigTests(unittest.TestCase):
                     + settings
                 )
                 self.assertEqual(load_config().media_retention, expected)
+
+    def test_instagram_request_interval(self):
+        self.enterContext(patch("sys.dont_write_bytecode", True))
+        base = 'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
+        path = self.directory / "secrets.py"
+        path.write_text(base)
+        self.assertEqual(load_config().instagram_request_interval, 10.0)
+        for value in ["0", "2", "0.25"]:
+            with self.subTest(value=value):
+                path.write_text(base + f"INSTAGRAM_REQUEST_INTERVAL = {value}\n")
+                self.assertEqual(load_config().instagram_request_interval, float(value))
+        for value in ["-1", "True", '"2"', "None", 'float("nan")', 'float("inf")']:
+            with self.subTest(value=value):
+                path.write_text(base + f"INSTAGRAM_REQUEST_INTERVAL = {value}\n")
+                with self.assertRaisesRegex(ValueError, "INSTAGRAM_REQUEST_INTERVAL"):
+                    load_config()

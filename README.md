@@ -24,6 +24,8 @@ Token precedence is `TG_TOKEN` environment variable, `TOKEN` environment variabl
 
 Use `/help` in Telegram for commands and examples. Posts and Reels take shortcodes, not full URLs.
 
+`INSTAGRAM_REQUEST_INTERVAL` defaults to 10 seconds between lookups across all users, including CDN URL refreshes. Set it to `0` in `secrets.py` to disable. Cached replies can proceed while other lookups wait.
+
 Valid Instagram sessions are reused. Otherwise, login prompts for a hidden password and an optional auth code, saving `session.json` after success.
 
 Rich logging and expanded hashtag matching are optional: install `--extra rich` or `--extra regex`, or both with `--all-extras`. Add `--no-dev` to omit development tools.
@@ -41,11 +43,11 @@ MEDIA_RETENTION = 7 * 24 * 60 * 60
 MEDIA_DIR = "igtgbot-media"
 ```
 
-Commands download and upload media, reusing Telegram file IDs on repeat sends. Rejected IDs trigger an upload from a retained file or a fresh download. Failed CDN downloads refresh Instagram metadata once and retry with the new URL before falling back to URLs. Missing media produces an unavailable reply; inline videos without thumbnails use a text result. Inline results use file IDs or URLs.
+Commands upload downloaded media and reuse Telegram file IDs on repeat sends. Rejected IDs trigger another upload. Failed downloads refresh the URL once before falling back to URL sending. Inline results use file IDs or URLs, with text results when media previews are unavailable.
 
-`MEDIA_RETENTION` is measured from download time: `0` discards local files once prepared for upload, positive seconds retain them for that duration, and `None` keeps them forever. Cleanup runs at startup, before reuse, and periodically while running. Metadata and file IDs are retained independently, separated by Instagram account and Telegram bot respectively.
+`MEDIA_RETENTION` is measured from download time: `0` discards local files once prepared for upload, positive seconds retain them for that duration, and `None` keeps them forever. Expired files are cleaned up automatically; metadata and Telegram file IDs remain saved.
 
-Legacy `CACHE_MEDIA = True` preserves indefinite retention unless `MEDIA_RETENTION` is explicitly set. Existing archive timestamps are preserved during migration. Remove the database to clear metadata and file IDs.
+Legacy `CACHE_MEDIA = True` preserves indefinite retention unless `MEDIA_RETENTION` is explicitly set. Remove the database to clear metadata and file IDs.
 
 ## Development
 
@@ -59,5 +61,3 @@ uv build
 ```
 
 Code lives in `src/igtgbot/`; tests live in `tests/`. Apply formatting with `uv run ruff format .`. Update dependencies with `uv lock --upgrade`, commit `uv.lock`, and rerun the checks.
-
-To-do: highlight items and further documentation.

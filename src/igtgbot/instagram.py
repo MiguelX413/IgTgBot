@@ -2,12 +2,13 @@
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Callable, Sequence
+from asyncio import sleep
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from itertools import batched
 from pathlib import Path
-from time import time
+from time import monotonic, time
 from types import TracebackType
 from uuid import uuid4
 
@@ -74,6 +75,7 @@ class InstagramHandler:
         media_retention: int | None = 604800,
         media_dir: str | Path = "igtgbot-media",
         bot_id: str = "",
+        instagram_request_interval: float = 10.0,
     ) -> None:
         self.whitelist = whitelist
 
@@ -86,6 +88,9 @@ class InstagramHandler:
         self._store = Cache(
             cache_path, (ig_user or "").casefold(), bot_id, media_dir, media_retention
         )
+        self._request_interval = instagram_request_interval
+        self._last_lookup: float | None = None
+        self._lookup_lock = asyncio.Lock()
         self._metadata_ttl = metadata_ttl
         self._cleanup_task: asyncio.Task[None] | None = None
         self._closed = False
@@ -139,22 +144,55 @@ class InstagramHandler:
             self._executor, operation
         )
 
+    async def _lookup[T](self, operation: Callable[[], T]) -> T:
+        # Callers hold _lookup_lock. Read timing on the worker so a cancelled
+        # caller's running lookup finishes before we calculate the next delay.
+        remaining = await self._call(
+            lambda: (
+                0
+                if self._last_lookup is None
+                else self._request_interval - (monotonic() - self._last_lookup)
+            )
+        )
+        if remaining > 0:
+            await sleep(remaining)
+
+        def request() -> T:
+            self._last_lookup = monotonic()
+            return operation()
+
+        return await self._call(request)
+
     async def _cached[T: Media | Story | User](
         self, key: tuple[str, str], model: type[T], operation: Callable[[], T]
     ) -> T:
-        def request() -> T:
+        def read() -> tuple[T | None, bool]:
             entry = self._store.metadata(key)
-            cached = None
             if entry is not None:
                 try:
                     cached = model.model_validate_json(entry[1])
                 except ValueError:
                     self._store.delete_metadata(key)
                 else:
-                    if time() - entry[0] < self._metadata_ttl:
-                        return cached
-            try:
+                    return cached, time() - entry[0] < self._metadata_ttl
+            return None, False
+
+        cached, fresh = await self._call(read)
+        if fresh and cached is not None:
+            return cached
+        async with self._lookup_lock:
+            # Another caller may have fetched this key while we waited.
+            cached, fresh = await self._call(read)
+            if fresh and cached is not None:
+                return cached
+
+            def request() -> T:
                 result = operation()
+                self._store.save_metadata(key, result.model_dump_json())
+                return result
+
+            try:
+                result = await self._lookup(request)
             except (
                 ClientError,
                 requests.ConnectionError,
@@ -188,10 +226,7 @@ class InstagramHandler:
                     "Instagram unavailable; using cached %s metadata", key[0]
                 )
                 return cached
-            self._store.save_metadata(key, result.model_dump_json())
             return result
-
-        return await self._call(request)
 
     async def _media_info(self, shortcode: str) -> Media:
         return await self._cached(
@@ -220,13 +255,15 @@ class InstagramHandler:
             ),
         )
 
-    def _url_refresher(self, key: tuple[str, str]) -> Callable[[str, str], str | None]:
+    def _url_refresher(
+        self, key: tuple[str, str]
+    ) -> Callable[[str, str], Awaitable[str | None]]:
         urls: dict[tuple[str, str], str | None] | None = None
 
-        def refresh(asset: str, media_type: str) -> str | None:
+        async def refresh(asset: str, media_type: str) -> str | None:
             nonlocal urls
-            if urls is None:
-                urls = {}
+
+            def fetch() -> dict[tuple[str, str], str | None]:
                 kind, value = key
                 if kind == "media":
                     result = self.client.media_info(
@@ -246,13 +283,12 @@ class InstagramHandler:
                     )
                     self._store.save_metadata(key, result.model_dump_json())
                     if not asset.startswith(f"profile:{result.pk}:"):
-                        return None
-                    urls = {
+                        return {}
+                    return {
                         ("photo", asset): str(result.profile_pic_url)
                         if result.profile_pic_url
                         else None
                     }
-                    return urls.get((media_type, asset))
                 self._store.save_metadata(key, result.model_dump_json())
                 urls = {}
                 for node in nodes:
@@ -262,6 +298,12 @@ class InstagramHandler:
                     urls[("video", f"{prefix}:{node.pk}")] = (
                         str(node.video_url) if node.video_url else None
                     )
+                return urls
+
+            if urls is None:
+                urls = {}
+                async with self._lookup_lock:
+                    urls = await self._lookup(fetch)
             return urls.get((media_type, asset))
 
         return refresh
@@ -274,36 +316,22 @@ class InstagramHandler:
         items: Sequence[tuple[str, InputMediaPhoto | InputMediaVideo]],
         *,
         use_cache: bool = True,
-        refresh: Callable[[str, str], str | None] | None = None,
+        refresh: Callable[[str, str], Awaitable[str | None]] | None = None,
     ) -> tuple[list[InputMediaPhoto | InputMediaVideo], list[tuple[str, str]]]:
-        def prepare():
-            media = []
-            cached_keys = []
-            for asset, item in items:
-                key = (item.type, asset)
-                file_id = self._store.file_id(key) if use_cache else None
-                source: str | InputFile = file_id or str(item.media)
-                if file_id is None:
-                    url = str(item.media) if item.media else ""
+        media = []
+        cached_keys = []
+        for asset, item in items:
+            key = (item.type, asset)
+            file_id = await self._file_id(key) if use_cache else None
+            source: str | InputFile = file_id or str(item.media)
+            if file_id is None:
+                url = str(item.media) if item.media else ""
+
+                def prepare_file() -> InputFile:
                     try:
-                        try:
-                            path = self._store.local_media(key, url)
-                        except requests.RequestException, ValueError:
-                            if refresh is None:
-                                raise
-                            url = refresh(asset, item.type) or ""
-                            if not url:
-                                raise MediaUnavailable() from None
-                            path = self._store.local_media(key, url)
-                        source = InputFile(
+                        path = self._store.local_media(key, url)
+                        return InputFile(
                             path.read_bytes(), filename=path.name, attach=True
-                        )
-                    except OSError, requests.RequestException, ValueError:
-                        if not url:
-                            raise MediaUnavailable() from None
-                        source = url
-                        logging.warning(
-                            "Could not download Instagram media; using fallback"
                         )
                     finally:
                         if self._store.retention == 0:
@@ -311,18 +339,34 @@ class InstagramHandler:
                                 self._store.delete_media(key)
                             except OSError:
                                 logging.warning("Could not remove temporary media file")
-                if file_id is not None:
-                    cached_keys.append(key)
-                media.append(
-                    type(item)(
-                        media=source,
-                        caption=item.caption,
-                        caption_entities=item.caption_entities,
-                    )
-                )
-            return media, cached_keys
 
-        return await self._call(prepare)
+                try:
+                    try:
+                        source = await self._call(prepare_file)
+                    except requests.RequestException, ValueError:
+                        if refresh is None:
+                            raise
+                        url = await refresh(asset, item.type) or ""
+                        if not url:
+                            raise MediaUnavailable() from None
+                        source = await self._call(prepare_file)
+                except OSError, requests.RequestException, ValueError:
+                    if not url:
+                        raise MediaUnavailable() from None
+                    source = url
+                    logging.warning(
+                        "Could not download Instagram media; using fallback"
+                    )
+            if file_id is not None:
+                cached_keys.append(key)
+            media.append(
+                type(item)(
+                    media=source,
+                    caption=item.caption,
+                    caption_entities=item.caption_entities,
+                )
+            )
+        return media, cached_keys
 
     async def _deliver(
         self, message: Message, media: Sequence[InputMediaPhoto | InputMediaVideo]
@@ -351,7 +395,7 @@ class InstagramHandler:
         message: Message,
         items: Sequence[tuple[str, InputMediaPhoto | InputMediaVideo]],
         *,
-        refresh: Callable[[str, str], str | None] | None = None,
+        refresh: Callable[[str, str], Awaitable[str | None]] | None = None,
     ) -> Sequence[Message]:
         media, cached_keys = await self._prepare_media(items, refresh=refresh)
         try:

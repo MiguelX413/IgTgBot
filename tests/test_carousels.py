@@ -24,7 +24,11 @@ class CarouselTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("igtgbot.instagram.Client"))
         self.handler = self.enterContext(
             InstagramHandler(
-                None, {123}, cache_path=":memory:", media_dir=self.media_dir
+                None,
+                {123},
+                instagram_request_interval=0,
+                cache_path=":memory:",
+                media_dir=self.media_dir,
             )
         )
 

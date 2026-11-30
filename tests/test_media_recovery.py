@@ -30,6 +30,7 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
             InstagramHandler(
                 None,
                 {123},
+                instagram_request_interval=0,
                 cache_path=":memory:",
                 media_dir=directory,
             )
@@ -335,8 +336,8 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
         refresh = self.handler._url_refresher(("media", "code"))
         self.client.media_info.side_effect = requests.ConnectionError("offline")
         with self.assertRaises(requests.ConnectionError):
-            await self.handler._call(lambda: refresh("post:10", "photo"))
-        self.assertIsNone(await self.handler._call(lambda: refresh("post:11", "video")))
+            await refresh("post:10", "photo")
+        self.assertIsNone(await refresh("post:11", "video"))
         self.client.media_info.assert_called_once()
 
     async def test_profile_refresh_does_not_use_reassigned_username(self):
@@ -354,6 +355,4 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.client.user_info_by_username.return_value = user
         refresh = self.handler._url_refresher(("username", "example"))
-        self.assertIsNone(
-            await self.handler._call(lambda: refresh("profile:2:old", "photo"))
-        )
+        self.assertIsNone(await refresh("profile:2:old", "photo"))

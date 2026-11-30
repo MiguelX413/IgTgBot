@@ -15,7 +15,9 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
         client = self.enterContext(patch("igtgbot.instagram.Client"))
         self.client = client.return_value
         self.handler = self.enterContext(
-            InstagramHandler(None, {123}, cache_path=":memory:")
+            InstagramHandler(
+                None, {123}, cache_path=":memory:", instagram_request_interval=0
+            )
         )
         self.release = threading.Event()
         # Release blocked requests before the handler's executor is shut down.

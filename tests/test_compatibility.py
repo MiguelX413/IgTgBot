@@ -145,7 +145,9 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(errors.error_handler, application.error_handlers)
 
     def test_polling_runs_inside_handler_contexts(self):
-        config = BotConfig("123456:test-token", "example", {123})
+        config = BotConfig(
+            "123456:test-token", "example", {123}, instagram_request_interval=0.25
+        )
         with (
             patch("igtgbot.bot.InstagramHandler") as instagram,
             patch("igtgbot.bot.ErrorHandler") as errors,
@@ -162,6 +164,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 {123},
                 cache_path=config.cache_path,
                 metadata_ttl=config.metadata_ttl,
+                instagram_request_interval=config.instagram_request_interval,
                 media_retention=config.media_retention,
                 media_dir=config.media_dir,
                 bot_id="123456",

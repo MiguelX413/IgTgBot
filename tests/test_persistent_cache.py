@@ -68,6 +68,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
             InstagramHandler(
                 None,
                 {123},
+                instagram_request_interval=0,
                 cache_path=self.path,
                 media_dir=self.media_dir,
                 bot_id="bot-1",
@@ -169,7 +170,13 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
             message(), [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
         )
         other = self.enterContext(
-            InstagramHandler(None, {123}, cache_path=self.path, bot_id="bot-2")
+            InstagramHandler(
+                None,
+                {123},
+                instagram_request_interval=0,
+                cache_path=self.path,
+                bot_id="bot-2",
+            )
         )
         self.assertIsNone(await other._file_id(("photo", "post:1")))
         # A different Instagram account must fetch its own metadata.
@@ -177,7 +184,11 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         with patch("igtgbot.instagram.login_user"):
             different_account = self.enterContext(
                 InstagramHandler(
-                    "another-account", {123}, cache_path=self.path, bot_id="bot-1"
+                    "another-account",
+                    {123},
+                    instagram_request_interval=0,
+                    cache_path=self.path,
+                    bot_id="bot-1",
                 )
             )
         await different_account._media_info("code")
