@@ -559,7 +559,10 @@ class InstagramHandler:
             return
         if (context.args is None) or (len(context.args) < 1):
             await update.message.reply_text(
-                "Please run the command with a profile username.", do_quote=True
+                "Please run the command with a profile user ID."
+                if is_id
+                else "Please run the command with a profile username.",
+                do_quote=True,
             )
             return
         id_or_username = context.args[0]
@@ -568,15 +571,16 @@ class InstagramHandler:
 
         profile_captions = UserCaptions(user)
         short = profile_captions.short_caption()
+        picture = user.profile_pic_url_hd or user.profile_pic_url
         item = InputMediaPhoto(
-            media=str(user.profile_pic_url) if user.profile_pic_url else "",
+            media=str(picture) if picture else "",
             caption=short.text,
             caption_entities=short.entities,
         )
         first_reply = (
             await self._send_media(
                 update.message,
-                [(f"profile:{user.pk}:{user.profile_pic_url or ''}", item)],
+                [(f"profile:{user.pk}:{picture or ''}", item)],
                 refresh=self.instagram.url_refresher(
                     ("user_id" if is_id else "username", id_or_username)
                 ),

@@ -338,11 +338,8 @@ class InstagramClient:
                     self.store.save_metadata(key, result.model_dump_json())
                     if not asset.startswith(f"profile:{result.pk}:"):
                         return {}
-                    return {
-                        ("photo", asset): str(result.profile_pic_url)
-                        if result.profile_pic_url
-                        else None
-                    }
+                    picture = result.profile_pic_url_hd or result.profile_pic_url
+                    return {("photo", asset): str(picture) if picture else None}
                 self.store.save_metadata(key, result.model_dump_json())
                 urls = {}
                 if kind == "media":

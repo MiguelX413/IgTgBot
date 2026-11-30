@@ -271,11 +271,12 @@ class UserCaptions:
         formatted_text = FormattedText()
 
         # URL to profile picture
-        if self.user.profile_pic_url:
+        picture = self.user.profile_pic_url_hd or self.user.profile_pic_url
+        if picture:
             formatted_text.append(
                 "Profile Picture",
                 type=MessageEntityType.TEXT_LINK,
-                url=self.user.profile_pic_url,
+                url=picture,
             )
             formatted_text.append("\n")
 
@@ -286,10 +287,17 @@ class UserCaptions:
             url=f"https://instagram.com/{self.user.username}",
         )
         formatted_text.append(f" ({self.user.pk})\n")
+        status = []
+        if self.user.is_verified:
+            status.append("Verified")
+        if self.user.is_private:
+            status.append("Private")
+        if status:
+            formatted_text.append(" · ".join(status) + "\n")
 
         # Post count
         formatted_text.append(f"{self.user.media_count} post")
-        if self.user.media_count > 1:
+        if self.user.media_count != 1:
             formatted_text.append("s")
         formatted_text.append(", ")
         # Follower count
@@ -299,7 +307,7 @@ class UserCaptions:
             url=f"https://instagram.com/{self.user.username}/followers",
         )
         formatted_text.append(" follower")
-        if self.user.follower_count > 1:
+        if self.user.follower_count != 1:
             formatted_text.append("s")
         formatted_text.append(", ")
         # Following count
@@ -310,15 +318,17 @@ class UserCaptions:
         )
         formatted_text.append(" following\n")
 
-        # Full name
-        formatted_text.append(f"{self.user.full_name}", type=MessageEntityType.BOLD)
-        formatted_text.append("\n")
+        if self.user.full_name:
+            formatted_text.append(self.user.full_name, type=MessageEntityType.BOLD)
+            formatted_text.append("\n")
 
-        # Business account
-        if self.user.is_business:
-            formatted_text.append(
-                f"{self.user.business_category_name}", type=MessageEntityType.ITALIC
-            )
+        category = (
+            self.user.category_name
+            or self.user.business_category_name
+            or self.user.category
+        )
+        if category:
+            formatted_text.append(category, type=MessageEntityType.ITALIC)
             formatted_text.append("\n")
 
         # Profile biography
@@ -369,13 +379,38 @@ class UserCaptions:
                         )
                     hashtag_occurrences.add(hashtag_occurrence)
 
-        # External URL
-        if self.user.external_url is not None:
-            if self.user.biography is not None:
+        links = [(link.url, link.title) for link in self.user.bio_links]
+        if self.user.external_url:
+            links.append((self.user.external_url, None))
+        seen = set()
+        for url, title in links:
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            if formatted_text.text and not formatted_text.text.endswith("\n"):
                 formatted_text.append("\n")
             formatted_text.append(
-                f"{self.user.external_url}", type=MessageEntityType.BOLD
+                title or url, type=MessageEntityType.TEXT_LINK, url=url
             )
+            formatted_text.append("\n")
+
+        for channel in self.user.broadcast_channel:
+            if channel.invite_link:
+                if not formatted_text.text.endswith("\n"):
+                    formatted_text.append("\n")
+                formatted_text.append("Channel: ")
+                formatted_text.append(
+                    channel.title or "Broadcast channel",
+                    type=MessageEntityType.TEXT_LINK,
+                    url=channel.invite_link,
+                )
+                formatted_text.append("\n")
+
+        if self.user.show_text_post_app_badge:
+            if not formatted_text.text.endswith("\n"):
+                formatted_text.append("\n")
+            label = self.user.text_post_app_badge_label
+            formatted_text.append(f"Threads: {label}" if label else "Threads")
             formatted_text.append("\n")
 
         return formatted_text
