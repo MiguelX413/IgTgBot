@@ -136,3 +136,7 @@ dmypy.json
 # Local credentials
 /secrets.py
 /session.json
+
+# Persistent cache and optional media archive
+/igtgbot-cache.sqlite3*
+/igtgbot-media/

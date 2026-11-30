@@ -5,3 +5,9 @@ IG_USER = "your-instagram-username"  # None to run without Instagram login.
 
 # Telegram user IDs. None allows everyone; an empty set allows nobody.
 WHITELIST = {123456789}
+
+# Persistent caches, relative to the directory you launch the bot from.
+CACHE_PATH = "igtgbot-cache.sqlite3"
+METADATA_TTL = 600  # Seconds before refreshing metadata; 0 refreshes every request.
+CACHE_MEDIA = False  # Also keep local copies of requested photos and videos.
+MEDIA_DIR = "igtgbot-media"

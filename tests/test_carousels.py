@@ -14,7 +14,9 @@ from igtgbot.instagram import InstagramHandler
 class CarouselTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch("igtgbot.instagram.Client"))
-        self.handler = self.enterContext(InstagramHandler(None, {123}))
+        self.handler = self.enterContext(
+            InstagramHandler(None, {123}, cache_path=":memory:")
+        )
 
     async def send_carousel(self, count, *, photo_last=False, long_caption=False):
         resources = [

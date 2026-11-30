@@ -327,6 +327,7 @@ dependencies = [
     { name = "instagrapi" },
     { name = "pillow" },
     { name = "python-telegram-bot", extra = ["http2"] },
+    { name = "requests" },
 ]
 
 [package.optional-dependencies]
@@ -351,6 +352,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0,<14" },
     { name = "python-telegram-bot", extras = ["http2"], specifier = ">=22.8,<23" },
     { name = "regex", marker = "extra == 'regex'", specifier = ">=2026.11.25" },
+    { name = "requests", specifier = ">=2.34.2,<3" },
     { name = "rich", marker = "extra == 'rich'", specifier = ">=15.0.0,<16" },
 ]
 provides-extras = ["rich", "regex"]

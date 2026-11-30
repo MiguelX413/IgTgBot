@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "instagrapi>=3.2.23,<4",
+    "requests>=2.34.2,<3",
     "Pillow>=13.0.0,<14",
     "python-telegram-bot[http2]>=22.8,<23",
 ]

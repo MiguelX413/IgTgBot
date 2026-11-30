@@ -52,7 +52,9 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 )
                 with patch("igtgbot.instagram.Client") as client:
                     client.return_value.media_info.return_value = media
-                    handler = self.enterContext(InstagramHandler(None, None))
+                    handler = self.enterContext(
+                        InstagramHandler(None, None, cache_path=":memory:")
+                    )
                 query = SimpleNamespace(query="shortcode", answer=AsyncMock())
                 await handler.inlinequery(SimpleNamespace(inline_query=query), None)
                 results = query.answer.await_args.args[0]
@@ -151,7 +153,15 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
 
             build.return_value.run_polling.side_effect = check_contexts
             bot(config)
-            instagram.assert_called_once_with("example", {123})
+            instagram.assert_called_once_with(
+                "example",
+                {123},
+                cache_path=config.cache_path,
+                metadata_ttl=config.metadata_ttl,
+                cache_media=config.cache_media,
+                media_dir=config.media_dir,
+                bot_id="123456",
+            )
             errors.assert_called_once_with({123})
             build.assert_called_once_with(
                 config,

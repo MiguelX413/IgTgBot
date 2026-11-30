@@ -153,3 +153,32 @@ class ConfigTests(unittest.TestCase):
         output = "".join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn("Invalid Python syntax in secrets.py at line 1", output)
         self.assertNotIn("private-test-token", output)
+
+    def test_cache_settings_are_configurable(self):
+        (self.directory / "secrets.py").write_text(
+            'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
+            'CACHE_PATH = "data/cache.sqlite3"\nMETADATA_TTL = 120\n'
+            'CACHE_MEDIA = True\nMEDIA_DIR = "data/media"\n'
+        )
+        config = load_config()
+        self.assertEqual(config.cache_path, "data/cache.sqlite3")
+        self.assertEqual(config.metadata_ttl, 120)
+        self.assertTrue(config.cache_media)
+        self.assertEqual(config.media_dir, "data/media")
+
+    def test_invalid_cache_settings_are_rejected(self):
+        for setting in [
+            "METADATA_TTL = -1",
+            "METADATA_TTL = True",
+            'CACHE_MEDIA = "false"',
+            'CACHE_PATH = ""',
+            "MEDIA_DIR = None",
+        ]:
+            with self.subTest(setting=setting):
+                (self.directory / "secrets.py").write_text(
+                    'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
+                    + setting
+                    + "\n"
+                )
+                with self.assertRaises(ValueError):
+                    load_config()

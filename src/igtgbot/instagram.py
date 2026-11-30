@@ -1,19 +1,36 @@
 #!/usr/bin/env python3
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from itertools import batched
+from pathlib import Path
+from time import time
 from types import TracebackType
 from uuid import uuid4
 
+import requests
 from instagrapi import Client
-from instagrapi.types import Media
+from instagrapi.exceptions import (
+    ClientConnectionError,
+    ClientError,
+    ClientIncompleteReadError,
+    ClientJSONDecodeError,
+    ClientRequestTimeout,
+    ClientThrottledError,
+    PleaseWaitFewMinutes,
+    RateLimitError,
+)
+from instagrapi.types import Media, Story, User
 from telegram import (
     InlineQueryResult,
     InlineQueryResultArticle,
+    InlineQueryResultCachedPhoto,
+    InlineQueryResultCachedVideo,
     InlineQueryResultPhoto,
     InlineQueryResultVideo,
+    InputFile,
     InputMediaPhoto,
     InputMediaVideo,
     InputTextMessageContent,
@@ -21,13 +38,23 @@ from telegram import (
     Update,
 )
 from telegram.constants import MediaGroupLimit, MessageLimit
+from telegram.error import BadRequest
 from telegram.ext import CallbackContext
 
+from igtgbot.cache import Cache
 from igtgbot.captions import MediaCaptions, StoryCaptions, UserCaptions
 from igtgbot.formatted_text import shorten_formatted_text
 from igtgbot.login import login_user
 
 MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
+INSTAGRAM_CACHE_TTL = 600
+
+
+def _invalid_file_id(error: BadRequest) -> bool:
+    return any(
+        text in str(error).lower()
+        for text in ("file identifier", "file_id", "file reference", "file_reference")
+    )
 
 
 class InstagramHandler:
@@ -39,6 +66,12 @@ class InstagramHandler:
         ig_user: str | None,
         whitelist: set[int] | None,
         delay_range: list[int] | None = None,
+        *,
+        cache_path: str | Path = "igtgbot-cache.sqlite3",
+        metadata_ttl: int = INSTAGRAM_CACHE_TTL,
+        cache_media: bool = False,
+        media_dir: str | Path = "igtgbot-media",
+        bot_id: str = "",
     ) -> None:
         self.whitelist = whitelist
 
@@ -48,6 +81,10 @@ class InstagramHandler:
             login_user(self.client, ig_user)
 
         self.client.delay_range = [1, 3] if delay_range is None else delay_range
+        self._store = Cache(cache_path, (ig_user or "").casefold(), bot_id, media_dir)
+        self._metadata_ttl = metadata_ttl
+        self._cache_media = cache_media
+        self._closed = False
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="instagram"
         )
@@ -61,7 +98,10 @@ class InstagramHandler:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        if not self._closed:
+            self._closed = True
+            self._executor.shutdown(wait=True, cancel_futures=True)
+            self._store.close()
 
     async def _call[T](self, operation: Callable[[], T]) -> T:
         # A cancelled await cannot stop a running request. One worker keeps the
@@ -70,9 +110,216 @@ class InstagramHandler:
             self._executor, operation
         )
 
+    async def _cached[T: Media | Story | User](
+        self, key: tuple[str, str], model: type[T], operation: Callable[[], T]
+    ) -> T:
+        def request() -> T:
+            entry = self._store.metadata(key)
+            cached = None
+            if entry is not None:
+                try:
+                    cached = model.model_validate_json(entry[1])
+                except ValueError:
+                    self._store.delete_metadata(key)
+                else:
+                    if time() - entry[0] < self._metadata_ttl:
+                        return cached
+            try:
+                result = operation()
+            except (
+                ClientError,
+                requests.ConnectionError,
+                requests.Timeout,
+                TimeoutError,
+                ConnectionError,
+            ) as error:
+                temporary = isinstance(
+                    error,
+                    (
+                        ClientConnectionError,
+                        ClientRequestTimeout,
+                        ClientThrottledError,
+                        ClientIncompleteReadError,
+                        ClientJSONDecodeError,
+                        PleaseWaitFewMinutes,
+                        RateLimitError,
+                        requests.ConnectionError,
+                        requests.Timeout,
+                        TimeoutError,
+                        ConnectionError,
+                    ),
+                ) or (
+                    isinstance(error, ClientError)
+                    and error.code is not None
+                    and 500 <= error.code < 600
+                )
+                if cached is None or not temporary:
+                    raise
+                logging.warning(
+                    "Instagram unavailable; using cached %s metadata", key[0]
+                )
+                return cached
+            self._store.save_metadata(key, result.model_dump_json())
+            return result
+
+        return await self._call(request)
+
     async def _media_info(self, shortcode: str) -> Media:
-        return await self._call(
-            lambda: self.client.media_info(self.client.media_pk_from_code(shortcode))
+        return await self._cached(
+            ("media", shortcode),
+            Media,
+            lambda: self.client.media_info(
+                self.client.media_pk_from_code(shortcode), use_cache=False
+            ),
+        )
+
+    async def _story_info(self, media_id: str) -> Story:
+        return await self._cached(
+            ("story", media_id),
+            Story,
+            lambda: self.client.story_info(media_id, use_cache=False),
+        )
+
+    async def _user_info(self, value: str, is_id: bool) -> User:
+        return await self._cached(
+            ("user_id" if is_id else "username", value if is_id else value.casefold()),
+            User,
+            lambda: (
+                self.client.user_info(value, use_cache=False)
+                if is_id
+                else self.client.user_info_by_username(value, use_cache=False)
+            ),
+        )
+
+    async def _file_id(self, key: tuple[str, str]) -> str | None:
+        return await self._call(lambda: self._store.file_id(key))
+
+    async def _prepare_media(
+        self,
+        items: Sequence[tuple[str, InputMediaPhoto | InputMediaVideo]],
+        *,
+        use_cache: bool = True,
+    ) -> tuple[list[InputMediaPhoto | InputMediaVideo], list[tuple[str, str]]]:
+        def prepare():
+            media = []
+            cached_keys = []
+            for asset, item in items:
+                key = (item.type, asset)
+                file_id = self._store.file_id(key) if use_cache else None
+                source: str | InputFile = file_id or str(item.media)
+                if self._cache_media:
+                    try:
+                        path = self._store.local_media(key, str(item.media))
+                        if file_id is None:
+                            source = InputFile(
+                                path.read_bytes(), filename=path.name, attach=True
+                            )
+                    except OSError, requests.RequestException, ValueError:
+                        logging.warning("Could not cache Instagram media locally")
+                if file_id is not None:
+                    cached_keys.append(key)
+                media.append(
+                    type(item)(
+                        media=source,
+                        caption=item.caption,
+                        caption_entities=item.caption_entities,
+                    )
+                )
+            return media, cached_keys
+
+        return await self._call(prepare)
+
+    async def _deliver(
+        self, message: Message, media: Sequence[InputMediaPhoto | InputMediaVideo]
+    ) -> Sequence[Message]:
+        if len(media) > 1:
+            return await message.reply_media_group(media=media, do_quote=True)
+        item = media[0]
+        if isinstance(item, InputMediaVideo):
+            reply = await message.reply_video(
+                video=item.media,
+                caption=item.caption,
+                caption_entities=item.caption_entities,
+                do_quote=True,
+            )
+        else:
+            reply = await message.reply_photo(
+                photo=item.media,
+                caption=item.caption,
+                caption_entities=item.caption_entities,
+                do_quote=True,
+            )
+        return [reply]
+
+    async def _send_media(
+        self,
+        message: Message,
+        items: Sequence[tuple[str, InputMediaPhoto | InputMediaVideo]],
+    ) -> Sequence[Message]:
+        media, cached_keys = await self._prepare_media(items)
+        try:
+            replies = await self._deliver(message, media)
+        except BadRequest as error:
+            if not cached_keys or not _invalid_file_id(error):
+                raise
+            for key in cached_keys:
+                await self._call(partial(self._store.delete_file_id, key))
+            media, _ = await self._prepare_media(items, use_cache=False)
+            replies = await self._deliver(message, media)
+        for (asset, item), reply in zip(items, replies, strict=True):
+            if isinstance(item, InputMediaVideo):
+                video = getattr(reply, "video", None)
+                file_id = video.file_id if video else None
+            else:
+                photos = getattr(reply, "photo", ())
+                file_id = photos[-1].file_id if photos else None
+            if isinstance(file_id, str) and file_id:
+                key = (item.type, asset)
+                await self._call(partial(self._store.save_file_id, key, file_id))
+        return replies
+
+    async def _inline_result(
+        self,
+        asset: str,
+        item: InputMediaPhoto | InputMediaVideo,
+        thumbnail: str,
+        *,
+        use_cache: bool = True,
+    ) -> InlineQueryResult:
+        file_id = await self._file_id((item.type, asset)) if use_cache else None
+        if isinstance(item, InputMediaVideo):
+            if file_id:
+                return InlineQueryResultCachedVideo(
+                    id=str(uuid4()),
+                    title="Video",
+                    video_file_id=file_id,
+                    caption=item.caption,
+                    caption_entities=item.caption_entities,
+                )
+            return InlineQueryResultVideo(
+                id=str(uuid4()),
+                title="Video",
+                video_url=str(item.media),
+                thumbnail_url=thumbnail,
+                mime_type="video/mp4",
+                caption=item.caption,
+                caption_entities=item.caption_entities,
+            )
+        if file_id:
+            return InlineQueryResultCachedPhoto(
+                id=str(uuid4()),
+                title="Photo",
+                photo_file_id=file_id,
+                caption=item.caption,
+                caption_entities=item.caption_entities,
+            )
+        return InlineQueryResultPhoto(
+            id=str(uuid4()),
+            title="Photo",
+            photo_url=str(item.media),
+            thumbnail_url=thumbnail,
+            caption=item.caption,
+            caption_entities=item.caption_entities,
         )
 
     async def inlinequery(self, update: Update, context: CallbackContext) -> None:
@@ -108,87 +355,58 @@ class InstagramHandler:
         media = await self._media_info(shortcode)
         logging.info(str(media.__dict__))
         results: list[InlineQueryResult] = []
+        fallbacks: dict[int, InlineQueryResult] = {}
+        cached_keys = []
 
         post_captions = MediaCaptions(media)
-        long = post_captions.long_caption()
-
-        if media.media_type == 8:  # Album
-            for counter, node in enumerate(media.resources):
-                short = post_captions.short_caption(counter)
-                if node.video_url is not None:
-                    results.append(
-                        InlineQueryResultVideo(
-                            id=str(uuid4()),
-                            video_url=str(node.video_url),
-                            mime_type="video/mp4",
-                            thumbnail_url=str(node.thumbnail_url),
-                            title="Video",
-                            caption=short.text,
-                            caption_entities=short.entities,
-                        )
-                    )
-
-                else:
-                    results.append(
-                        InlineQueryResultPhoto(
-                            id=str(uuid4()),
-                            photo_url=str(node.thumbnail_url),
-                            thumbnail_url=str(node.thumbnail_url),
-                            title="Photo",
-                            caption=short.text,
-                            caption_entities=short.entities,
-                        )
-                    )
-                results.append(
-                    InlineQueryResultArticle(
-                        id=str(uuid4()),
-                        title="URL",
-                        input_message_content=InputTextMessageContent(
-                            short.text,
-                            entities=short.entities,
-                        ),
-                        thumbnail_url=str(node.thumbnail_url),
-                    )
+        nodes = media.resources if media.media_type == 8 else [media]
+        for index, node in enumerate(nodes):
+            short = post_captions.short_caption(
+                index if media.media_type == 8 else None
+            )
+            if node.video_url is not None and media.media_type in (2, 8):
+                item: InputMediaPhoto | InputMediaVideo = InputMediaVideo(
+                    media=str(node.video_url),
+                    caption=short.text,
+                    caption_entities=short.entities,
                 )
-
-        else:
-            short = shorten_formatted_text(long)
-            if (media.media_type == 2) and (media.video_url is not None):
-                results.append(
-                    InlineQueryResultVideo(
-                        id=str(uuid4()),
-                        title="Video",
-                        video_url=str(media.video_url),
-                        thumbnail_url=str(media.thumbnail_url),
-                        mime_type="video/mp4",
-                        caption=short.text,
-                        caption_entities=short.entities,
-                    )
-                )
-
             else:
-                results.append(
-                    InlineQueryResultPhoto(
-                        id=str(uuid4()),
-                        title="Photo",
-                        photo_url=str(media.thumbnail_url),
-                        thumbnail_url=str(media.thumbnail_url),
-                        caption=short.text,
-                        caption_entities=short.entities,
-                    )
+                item = InputMediaPhoto(
+                    media=str(node.thumbnail_url),
+                    caption=short.text,
+                    caption_entities=short.entities,
                 )
+            asset = f"post:{node.pk}"
+            thumbnail = str(node.thumbnail_url)
+            result = await self._inline_result(asset, item, thumbnail)
+            if isinstance(
+                result, (InlineQueryResultCachedPhoto, InlineQueryResultCachedVideo)
+            ):
+                fallbacks[len(results)] = await self._inline_result(
+                    asset, item, thumbnail, use_cache=False
+                )
+                cached_keys.append((item.type, asset))
+            results.append(result)
             results.append(
                 InlineQueryResultArticle(
                     id=str(uuid4()),
                     title="URL",
                     input_message_content=InputTextMessageContent(
-                        short.text,
-                        entities=short.entities,
+                        short.text, entities=short.entities
                     ),
-                    thumbnail_url=str(media.thumbnail_url),
+                    thumbnail_url=str(node.thumbnail_url),
                 )
             )
-        await update.inline_query.answer(results, cache_time=21600, is_personal=False)
+        try:
+            await update.inline_query.answer(results, cache_time=0, is_personal=True)
+        except BadRequest as error:
+            if not fallbacks or not _invalid_file_id(error):
+                raise
+            for key in cached_keys:
+                await self._call(partial(self._store.delete_file_id, key))
+            for index, result in fallbacks.items():
+                results[index] = result
+            await update.inline_query.answer(results, cache_time=0, is_personal=True)
 
     async def posts(self, update: Update, context: CallbackContext) -> None:
         """Returns posts"""
@@ -225,62 +443,34 @@ class InstagramHandler:
         if media.media_type == 8:  # Album
             if not media.resources:
                 raise ValueError("Instagram carousel has no media items.")
-            media_group: list[InputMediaPhoto | InputMediaVideo] = []
+            media_group: list[tuple[str, InputMediaPhoto | InputMediaVideo]] = []
             for counter, node in enumerate(media.resources):
                 short = post_captions.short_caption(counter)
                 if node.video_url is not None:
-                    media_group.append(
-                        InputMediaVideo(
-                            media=str(node.video_url),
-                            caption=short.text,
-                            caption_entities=short.entities,
-                        )
+                    item: InputMediaPhoto | InputMediaVideo = InputMediaVideo(
+                        media=str(node.video_url),
+                        caption=short.text,
+                        caption_entities=short.entities,
                     )
                 else:
-                    media_group.append(
-                        InputMediaPhoto(
-                            media=str(node.thumbnail_url),
-                            caption=short.text,
-                            caption_entities=short.entities,
-                        )
+                    item = InputMediaPhoto(
+                        media=str(node.thumbnail_url),
+                        caption=short.text,
+                        caption_entities=short.entities,
                     )
-            for input_medium in media_group:
-                logging.info(input_medium)
+                media_group.append((f"post:{node.pk}", item))
             media_reply: Message | None = None
             for batch in batched(media_group, MediaGroupLimit.MAX_MEDIA_LENGTH):
-                if len(batch) == 1:
-                    item = batch[0]
-                    if isinstance(item, InputMediaVideo):
-                        media_reply = await update.message.reply_video(
-                            video=item.media,
-                            caption=item.caption,
-                            caption_entities=item.caption_entities,
-                            do_quote=True,
-                        )
-                    else:
-                        media_reply = await update.message.reply_photo(
-                            photo=item.media,
-                            caption=item.caption,
-                            caption_entities=item.caption_entities,
-                            do_quote=True,
-                        )
-                else:
-                    media_reply = (
-                        await update.message.reply_media_group(
-                            media=batch, do_quote=True
-                        )
-                    )[-1]
+                media_reply = (await self._send_media(update.message, batch))[-1]
 
         else:
             short = shorten_formatted_text(long)
             if (media.media_type == 2) and (media.video_url is not None):
-                media_reply = await update.message.reply_video(
-                    video=str(media.video_url),
-                    do_quote=True,
+                item = InputMediaVideo(
+                    media=str(media.video_url),
                     caption=short.text,
                     caption_entities=short.entities,
                 )
-
             else:
                 if media.media_type != 1:
                     logging.info("Post type irregular: %s", media.media_type)
@@ -288,12 +478,14 @@ class InstagramHandler:
                         f"Invalid type: {media.media_type}, will try to send as image.",
                         do_quote=True,
                     )
-                media_reply = await update.message.reply_photo(
-                    photo=str(media.thumbnail_url),
-                    do_quote=True,
+                item = InputMediaPhoto(
+                    media=str(media.thumbnail_url),
                     caption=short.text,
                     caption_entities=short.entities,
                 )
+            media_reply = (
+                await self._send_media(update.message, [(f"post:{media.pk}", item)])
+            )[-1]
 
         if (media_reply is not None) and (
             (len(long) > MAX_CAPTION_LENGTH)
@@ -339,26 +531,26 @@ class InstagramHandler:
                 "Not an Instagram story item", do_quote=True
             )
             return
-        story_item = await self._call(lambda: self.client.story_info(str(media_id)))
+        story_item = await self._story_info(str(media_id))
         logging.info(str(story_item.__dict__))
 
         story_item_captions = StoryCaptions(story_item)
         short = story_item_captions.short_caption()
         if (story_item.media_type == 2) and (story_item.video_url is not None):
-            first_reply = await update.message.reply_video(
-                video=str(story_item.video_url),
-                do_quote=True,
+            item: InputMediaPhoto | InputMediaVideo = InputMediaVideo(
+                media=str(story_item.video_url),
                 caption=short.text,
                 caption_entities=short.entities,
             )
-
         else:
-            first_reply = await update.message.reply_photo(
-                photo=str(story_item.thumbnail_url),
-                do_quote=True,
+            item = InputMediaPhoto(
+                media=str(story_item.thumbnail_url),
                 caption=short.text,
                 caption_entities=short.entities,
             )
+        first_reply = (
+            await self._send_media(update.message, [(f"story:{story_item.pk}", item)])
+        )[-1]
         long = story_item_captions.long_caption()
         if len(long.text) > MAX_CAPTION_LENGTH:
             await first_reply.reply_text(
@@ -391,23 +583,21 @@ class InstagramHandler:
         if not is_ig_profile:
             await update.message.reply_text("Not an Instagram profile", do_quote=True)
             return
-        user = await self._call(
-            lambda: (
-                self.client.user_info(id_or_username)
-                if is_id
-                else self.client.user_info_by_username(id_or_username)
-            )
-        )
+        user = await self._user_info(id_or_username, is_id)
         logging.info(str(user.__dict__))
 
         profile_captions = UserCaptions(user)
         short = profile_captions.short_caption()
-        first_reply = await update.message.reply_photo(
-            photo=str(user.profile_pic_url),
-            do_quote=True,
+        item = InputMediaPhoto(
+            media=str(user.profile_pic_url),
             caption=short.text,
             caption_entities=short.entities,
         )
+        first_reply = (
+            await self._send_media(
+                update.message, [(f"profile:{user.profile_pic_url}", item)]
+            )
+        )[-1]
         long = profile_captions.long_caption()
         if len(long.text) > MAX_CAPTION_LENGTH:
             await first_reply.reply_text(

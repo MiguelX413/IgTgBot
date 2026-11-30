@@ -1,8 +1,11 @@
 import asyncio
 import threading
 import unittest
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+
+from instagrapi.types import Media, UserShort
 
 from igtgbot.instagram import InstagramHandler
 
@@ -11,7 +14,9 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         client = self.enterContext(patch("igtgbot.instagram.Client"))
         self.client = client.return_value
-        self.handler = self.enterContext(InstagramHandler(None, {123}))
+        self.handler = self.enterContext(
+            InstagramHandler(None, {123}, cache_path=":memory:")
+        )
         self.release = threading.Event()
         # Release blocked requests before the handler's executor is shut down.
         self.addCleanup(self.release.set)
@@ -22,9 +27,20 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_instagram_request_does_not_block_event_loop(self):
         started = threading.Event()
         worker_threads = []
-        result = object()
+        result = Media(
+            pk="1",
+            id="1_2",
+            code="code",
+            taken_at=datetime(2026, 1, 1, tzinfo=UTC),
+            media_type=1,
+            user=UserShort(pk="2", username="example"),
+            like_count=1,
+            caption_text="",
+            usertags=[],
+            sponsor_tags=[],
+        )
 
-        def request(media_id):
+        def request(media_id, **kwargs):
             worker_threads.append(threading.get_ident())
             started.set()
             self.release.wait(3)
@@ -104,7 +120,7 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
         failure = RuntimeError("Instagram unavailable")
         worker_threads = []
 
-        def fail(*args):
+        def fail(*args, **kwargs):
             worker_threads.append(threading.get_ident())
             raise failure
 
@@ -131,10 +147,12 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(worker_threads), 5)
         self.assertEqual(len(set(worker_threads)), 1)
         self.assertNotIn(threading.get_ident(), worker_threads)
-        self.client.media_info.assert_called_with("media-id")
-        self.client.story_info.assert_called_once_with("123")
-        self.client.user_info.assert_called_once_with("123")
-        self.client.user_info_by_username.assert_called_once_with("123")
+        self.client.media_info.assert_called_with("media-id", use_cache=False)
+        self.client.story_info.assert_called_once_with("123", use_cache=False)
+        self.client.user_info.assert_called_once_with("123", use_cache=False)
+        self.client.user_info_by_username.assert_called_once_with(
+            "123", use_cache=False
+        )
         # An exception must not prevent subsequent work on the same client.
         self.client.user_info.side_effect = None
         self.client.user_info.return_value = "recovered"

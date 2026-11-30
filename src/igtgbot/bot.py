@@ -56,7 +56,15 @@ def build_application(
 
 def bot(config: BotConfig) -> None:
     with (
-        InstagramHandler(config.ig_user, config.whitelist) as instagram_handler,
+        InstagramHandler(
+            config.ig_user,
+            config.whitelist,
+            cache_path=config.cache_path,
+            metadata_ttl=config.metadata_ttl,
+            cache_media=config.cache_media,
+            media_dir=config.media_dir,
+            bot_id=config.token.split(":", 1)[0],
+        ) as instagram_handler,
         ErrorHandler(config.whitelist) as error_handler,
     ):
         application = build_application(config, instagram_handler, error_handler)

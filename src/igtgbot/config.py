@@ -41,6 +41,10 @@ class BotConfig:
     token: str
     ig_user: str | None
     whitelist: set[int] | None
+    cache_path: str = "igtgbot-cache.sqlite3"
+    metadata_ttl: int = 600
+    cache_media: bool = False
+    media_dir: str = "igtgbot-media"
 
 
 def load_config(
@@ -77,6 +81,24 @@ def load_config(
         or any(type(user) is not int or user <= 0 for user in users)
     ):
         raise ValueError("WHITELIST must be a collection of positive user IDs or None.")
+    cache_path = getattr(secrets, "CACHE_PATH", "igtgbot-cache.sqlite3")
+    metadata_ttl = getattr(secrets, "METADATA_TTL", 600)
+    cache_media = getattr(secrets, "CACHE_MEDIA", False)
+    media_dir = getattr(secrets, "MEDIA_DIR", "igtgbot-media")
+    if not isinstance(cache_path, str) or not cache_path.strip():
+        raise ValueError("CACHE_PATH must be a nonempty path string.")
+    if type(metadata_ttl) is not int or metadata_ttl < 0:
+        raise ValueError("METADATA_TTL must be a nonnegative number of seconds.")
+    if type(cache_media) is not bool:
+        raise ValueError("CACHE_MEDIA must be True or False.")
+    if not isinstance(media_dir, str) or not media_dir.strip():
+        raise ValueError("MEDIA_DIR must be a nonempty path string.")
     return BotConfig(
-        resolved_token, username, set(users) if users is not None else None
+        token=resolved_token,
+        ig_user=username,
+        whitelist=set(users) if users is not None else None,
+        cache_path=cache_path,
+        metadata_ttl=metadata_ttl,
+        cache_media=cache_media,
+        media_dir=media_dir,
     )
