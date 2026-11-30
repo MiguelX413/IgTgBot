@@ -22,6 +22,8 @@ Token precedence is `TG_TOKEN` environment variable, `TOKEN` environment variabl
 
 `WHITELIST` is a set of Telegram user IDs, such as `{123456789, 987654321}`. An empty set allows nobody; `None` allows everyone. Set `IG_USER = None` to skip Instagram login. CLI options override these settings: `--user`, repeated `--uid`, `--no-login`, and `--no-whitelist`. Missing settings require the corresponding options; see `uv run igtgbot --help`.
 
+Use `/help` in Telegram for commands and examples. Posts and Reels take shortcodes, not full URLs.
+
 Valid Instagram sessions are reused. Otherwise, login prompts for a hidden password and an optional auth code, saving `session.json` after success.
 
 Rich logging and expanded hashtag matching are optional: install `--extra rich` or `--extra regex`, or both with `--all-extras`. Add `--no-dev` to omit development tools.

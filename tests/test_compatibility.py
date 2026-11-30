@@ -10,7 +10,7 @@ from telegram.constants import MessageEntityType
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, InlineQueryHandler
 
-from igtgbot.bot import bot, build_application, set_commands, start
+from igtgbot.bot import bot, build_application, help_command, set_commands, start
 from igtgbot.config import BotConfig
 from igtgbot.error_handler import ErrorHandler
 from igtgbot.formatted_text import FormattedText
@@ -21,7 +21,10 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_replies_with_current_telegram_api(self):
         message = create_autospec(Message, instance=True)
         await start(SimpleNamespace(message=message), None)
-        message.reply_text.assert_awaited_once_with("Hi, lmao", do_quote=True)
+        message.reply_text.assert_awaited_once()
+        self.assertIn("/help", message.reply_text.await_args.args[0])
+        self.assertIn("/p SHORTCODE", message.reply_text.await_args.args[0])
+        self.assertTrue(message.reply_text.await_args.kwargs["do_quote"])
 
     async def test_inline_results_serialize_instagram_urls(self):
         for media_type in (1, 2, 8):
@@ -85,7 +88,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         commands = application.bot.set_my_commands.await_args.args[0]
         self.assertEqual(
             [command.command for command in commands],
-            ["start", "p", "storyitem", "profile", "profileid"],
+            ["start", "help", "p", "storyitem", "profile", "profileid"],
         )
         self.assertTrue(all(command.description for command in commands))
 
@@ -124,6 +127,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
             commands,
             {
                 "start": start,
+                "help": help_command,
                 "p": instagram.posts,
                 "storyitem": instagram.story_item,
                 "profile": instagram.profile,

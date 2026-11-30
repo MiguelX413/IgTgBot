@@ -18,7 +18,29 @@ from igtgbot.instagram import InstagramHandler
 async def start(update: Update, context: CallbackContext) -> None:
     if update.message is None:
         raise ValueError("Expected update.message to not be None.")
-    await update.message.reply_text("Hi, lmao", do_quote=True)
+    await update.message.reply_text(
+        "Send Instagram posts, stories, and profiles to Telegram.\n"
+        "Try /p SHORTCODE or /profile USERNAME. Use /help for all commands.",
+        do_quote=True,
+    )
+
+
+async def help_command(update: Update, context: CallbackContext) -> None:
+    if update.message is None:
+        raise ValueError("Expected update.message to not be None.")
+    await update.message.reply_text(
+        "/p SHORTCODE — get a post or Reel\n"
+        "/storyitem ID — get a story by its numeric ID\n"
+        "/profile USERNAME — get a profile\n"
+        "/profileid ID — get a profile by numeric user ID\n\n"
+        "Example: /p ABC123\n"
+        "The shortcode is the part after /p/ or /reel/ in an Instagram link. "
+        "Send just the shortcode, not the full URL.\n\n"
+        "Inline mode: type @ followed by this bot's username, a space, "
+        "and a shortcode in any chat.\n"
+        "Access may be restricted by the bot owner's whitelist.",
+        do_quote=True,
+    )
 
 
 async def set_commands(application: Application) -> None:
@@ -26,6 +48,7 @@ async def set_commands(application: Application) -> None:
         await application.bot.set_my_commands(
             [
                 BotCommand("start", "Start the bot"),
+                BotCommand("help", "Show commands and examples"),
                 BotCommand("p", "Get an Instagram post by shortcode"),
                 BotCommand("storyitem", "Get an Instagram story by ID"),
                 BotCommand("profile", "Get an Instagram profile by username"),
@@ -57,6 +80,7 @@ def build_application(
     )
     application.add_error_handler(error_handler.error_handler)
     application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("p", instagram_handler.posts))
     application.add_handler(CommandHandler("storyitem", instagram_handler.story_item))
     application.add_handler(CommandHandler("profile", instagram_handler.profile))
