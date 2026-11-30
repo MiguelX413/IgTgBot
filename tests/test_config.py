@@ -158,19 +158,19 @@ class ConfigTests(unittest.TestCase):
         (self.directory / "secrets.py").write_text(
             'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
             'CACHE_PATH = "data/cache.sqlite3"\nMETADATA_TTL = 120\n'
-            'CACHE_MEDIA = True\nMEDIA_DIR = "data/media"\n'
+            'MEDIA_RETENTION = 120\nMEDIA_DIR = "data/media"\n'
         )
         config = load_config()
         self.assertEqual(config.cache_path, "data/cache.sqlite3")
         self.assertEqual(config.metadata_ttl, 120)
-        self.assertTrue(config.cache_media)
+        self.assertEqual(config.media_retention, 120)
         self.assertEqual(config.media_dir, "data/media")
 
     def test_invalid_cache_settings_are_rejected(self):
         for setting in [
             "METADATA_TTL = -1",
             "METADATA_TTL = True",
-            'CACHE_MEDIA = "false"',
+            'MEDIA_RETENTION = "forever"',
             'CACHE_PATH = ""',
             "MEDIA_DIR = None",
         ]:
@@ -182,3 +182,35 @@ class ConfigTests(unittest.TestCase):
                 )
                 with self.assertRaises(ValueError):
                     load_config()
+
+    def test_retention_accepts_zero_duration_and_forever(self):
+        for value, expected in [("0", 0), ("60", 60), ("None", None)]:
+            with self.subTest(value=value):
+                (self.directory / "secrets.py").write_text(
+                    'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
+                    f"MEDIA_RETENTION = {value}\n"
+                )
+                self.assertEqual(load_config().media_retention, expected)
+        for value in ["-1", "True"]:
+            (self.directory / "secrets.py").write_text(
+                'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
+                f"MEDIA_RETENTION = {value}\n"
+            )
+            with self.assertRaises(ValueError):
+                load_config()
+
+    def test_legacy_archive_retention_is_preserved_unless_explicitly_overridden(self):
+        for settings, expected in [
+            ("CACHE_MEDIA = True\n", None),
+            ("CACHE_MEDIA = False\n", 604800),
+            ("", 604800),
+            ("CACHE_MEDIA = True\nMEDIA_RETENTION = 60\n", 60),
+            ("CACHE_MEDIA = True\nMEDIA_RETENTION = 0\n", 0),
+            ("CACHE_MEDIA = True\nMEDIA_RETENTION = None\n", None),
+        ]:
+            with self.subTest(settings=settings):
+                (self.directory / "secrets.py").write_text(
+                    'TOKEN = "file-token"\nIG_USER = None\nWHITELIST = {123}\n'
+                    + settings
+                )
+                self.assertEqual(load_config().media_retention, expected)

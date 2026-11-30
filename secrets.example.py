@@ -9,5 +9,7 @@ WHITELIST = {123456789}
 # Persistent caches, relative to the directory you launch the bot from.
 CACHE_PATH = "igtgbot-cache.sqlite3"
 METADATA_TTL = 600  # Seconds before refreshing metadata; 0 refreshes every request.
-CACHE_MEDIA = False  # Also keep local copies of requested photos and videos.
+MEDIA_RETENTION = (
+    7 * 24 * 60 * 60
+)  # Seconds; 0 keeps no local copies, None keeps forever.
 MEDIA_DIR = "igtgbot-media"

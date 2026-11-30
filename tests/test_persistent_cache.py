@@ -1,6 +1,10 @@
+import asyncio
+import os
+import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,9 +19,10 @@ from instagrapi.exceptions import (
     PleaseWaitFewMinutes,
 )
 from instagrapi.types import Media, UserShort
+from media_fixtures import download_response
 from pydantic import HttpUrl
 from telegram import InputFile, InputMediaPhoto
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TimedOut
 
 from igtgbot.cache import Cache
 from igtgbot.instagram import InstagramHandler
@@ -49,6 +54,9 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "cache.sqlite3"
         self.media_dir = Path(directory) / "media"
+        self.enterContext(
+            patch("igtgbot.cache.requests.get", side_effect=download_response)
+        )
         self.client = self.enterContext(patch("igtgbot.instagram.Client")).return_value
         self.client.media_info.return_value = media()
         self.now = 1000
@@ -186,7 +194,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         self.client.media_info.assert_called_once()
 
     async def test_optional_local_files_are_reused_after_restart(self):
-        handler = self.handler(cache_media=True)
+        handler = self.handler(media_retention=None)
         target = message()
         items = [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
         with patch("igtgbot.cache.requests.get") as get:
@@ -203,7 +211,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertNotIn(threading.get_ident(), worker_threads)
             handler.__exit__(None, None, None)
-            restarted = self.handler(cache_media=True)
+            restarted = self.handler(media_retention=None)
             target = message()
             # Rejected Telegram ID falls back to the archived file, not the CDN.
             target.reply_photo.side_effect = [
@@ -220,38 +228,65 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
             get.assert_called_once()
         self.assertEqual(len(list(self.media_dir.iterdir())), 1)
 
-    async def test_disabled_local_cache_does_not_download(self):
-        handler = self.handler(cache_media=False)
-        with patch("igtgbot.cache.requests.get") as get:
-            target = message()
-            await handler._send_media(
-                target, [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
-            )
-            get.assert_not_called()
-        self.assertEqual(
-            target.reply_photo.await_args.kwargs["photo"],
-            "https://example.com/photo.jpg",
+    async def test_zero_retention_uploads_without_keeping_files(self):
+        handler = self.handler(media_retention=0)
+        target = message()
+        await handler._send_media(
+            target, [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
         )
-        self.assertFalse(self.media_dir.exists())
+        self.assertIsInstance(target.reply_photo.await_args.kwargs["photo"], InputFile)
+        self.assertEqual(list(self.media_dir.iterdir()), [])
+        self.assertIsNone(
+            await handler._call(
+                lambda: handler._store.connection.execute(
+                    "SELECT path FROM media_files"
+                ).fetchone()
+            )
+        )
 
-    async def test_local_storage_failure_does_not_prevent_file_id_reuse(self):
-        handler = self.handler()
+    async def test_cached_send_skips_missing_and_expired_local_media(self):
+        handler = self.handler(media_retention=60)
         items = [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
         await handler._send_media(message(), items)
-        handler._cache_media = True
+        for missing in [False, True]:
+            with self.subTest(missing=missing):
+                self.now += 60
+                if missing:
+                    for path in self.media_dir.iterdir():
+                        path.unlink()
+                target = message()
+                with patch.object(handler._store, "local_media") as local:
+                    await handler._send_media(target, items)
+                    local.assert_not_called()
+                self.assertEqual(
+                    target.reply_photo.await_args.kwargs["photo"], "saved-id"
+                )
+
+    async def test_rejected_id_downloads_only_when_upload_is_needed(self):
+        handler = self.handler(media_retention=0)
+        items = [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
+        await handler._send_media(message(), items)
         target = message()
-        with (
-            patch.object(
-                handler._store, "local_media", side_effect=PermissionError("read only")
-            ),
-            self.assertLogs(level="WARNING"),
-        ):
+        reply = target.reply_photo.return_value
+        attempts = []
+
+        async def send(**kwargs):
+            attempts.append(kwargs["photo"])
+            if len(attempts) == 1:
+                raise BadRequest("Wrong file identifier")
+            return reply
+
+        target.reply_photo.side_effect = send
+        with patch.object(
+            handler._store, "local_media", wraps=handler._store.local_media
+        ) as local:
             await handler._send_media(target, items)
-        target.reply_photo.assert_awaited_once()
-        self.assertEqual(target.reply_photo.await_args.kwargs["photo"], "saved-id")
+            local.assert_called_once()
+        self.assertEqual(attempts[0], "saved-id")
+        self.assertIsInstance(attempts[1], InputFile)
 
     async def test_local_storage_or_read_failure_falls_back_to_url(self):
-        handler = self.handler(cache_media=True)
+        handler = self.handler(media_retention=None)
         for fail_read in [False, True]:
             with self.subTest(fail_read=fail_read):
                 asset = f"post:{fail_read}"
@@ -275,6 +310,71 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                     "https://example.com/photo.jpg",
                 )
                 self.assertEqual(await handler._file_id(("photo", asset)), "saved-id")
+
+    async def test_zero_retention_discards_files_even_if_upload_fails(self):
+        handler = self.handler(media_retention=0)
+        target = message()
+        target.reply_photo.side_effect = TimedOut()
+        with self.assertRaises(TimedOut):
+            await handler._send_media(
+                target, [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
+            )
+        self.assertEqual(list(self.media_dir.iterdir()), [])
+        self.assertIsNone(await handler._file_id(("photo", "post:1")))
+
+    async def test_retention_expiry_preserves_metadata_and_file_ids(self):
+        handler = self.handler(media_retention=60)
+        await handler._media_info("code")
+        await handler._send_media(
+            message(), [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
+        )
+        self.assertEqual(len(list(self.media_dir.iterdir())), 1)
+        self.now += 60
+        await handler._prune_media()
+        self.assertEqual(list(self.media_dir.iterdir()), [])
+        self.assertIsNotNone(await handler._file_id(("photo", "post:1")))
+        await handler._media_info("code")
+        self.client.media_info.assert_called_once()
+
+    async def test_startup_prunes_expired_files_from_previous_run(self):
+        first = self.handler(media_retention=60)
+        await first._send_media(
+            message(), [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
+        )
+        first.__exit__(None, None, None)
+        self.now += 60
+        restarted = self.handler(media_retention=60)
+        try:
+            await restarted.start_cleanup()
+            self.assertEqual(list(self.media_dir.iterdir()), [])
+        finally:
+            await restarted.stop_cleanup()
+
+    async def test_periodic_cleanup_runs_without_media_requests_and_stops(self):
+        handler = self.handler(media_retention=1)
+        await handler._send_media(
+            message(), [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
+        )
+        pruned = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        original = handler._store.prune_media
+
+        def prune():
+            original()
+            loop.call_soon_threadsafe(pruned.set)
+
+        with patch.object(handler._store, "prune_media", side_effect=prune):
+            try:
+                await handler.start_cleanup()
+                pruned.clear()
+                self.now += 1
+                await asyncio.wait_for(pruned.wait(), 3)
+                self.assertEqual(list(self.media_dir.iterdir()), [])
+                task = handler._cleanup_task
+            finally:
+                await handler.stop_cleanup()
+        self.assertTrue(task.done())
+        self.assertIsNone(handler._cleanup_task)
 
 
 class LocalMediaTests(unittest.TestCase):
@@ -326,3 +426,88 @@ class LocalMediaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty media file"):
             self.cache.local_media(("video", "post:1"), "https://example.com/video.mp4")
         self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_positive_retention_expires_before_local_reuse(self):
+        self.cache.retention = 60
+        key = ("video", "post:1")
+        with patch("igtgbot.cache.time", return_value=100):
+            self.cache.local_media(key, "https://example.com/first.mp4")
+        with patch("igtgbot.cache.time", return_value=160):
+            self.cache.local_media(key, "https://example.com/second.mp4")
+        self.assertEqual(self.get.call_count, 2)
+        self.assertEqual(self.get.call_args.args[0], "https://example.com/second.mp4")
+
+    def test_forever_retention_keeps_old_media(self):
+        self.cache.retention = None
+        key = ("video", "post:1")
+        with patch("igtgbot.cache.time", return_value=100):
+            path = self.cache.local_media(key, "https://example.com/video.mp4")
+        with patch("igtgbot.cache.time", return_value=10**10):
+            self.cache.prune_media()
+            self.assertEqual(
+                self.cache.local_media(key, "https://expired.example/video.mp4"), path
+            )
+        self.get.assert_called_once()
+
+    def test_existing_archive_schema_is_migrated_without_losing_files(self):
+        path = self.directory.parent / "original.mp4"
+        path.write_bytes(b"original-video")
+        os.utime(path, (100, 100))
+        with closing(sqlite3.connect(self.cache.path)) as connection:
+            connection.execute(
+                "CREATE TABLE media_files "
+                "(account TEXT, kind TEXT, asset TEXT, path TEXT, "
+                "PRIMARY KEY (account, kind, asset))"
+            )
+            connection.execute(
+                "INSERT INTO media_files VALUES (?, ?, ?, ?)",
+                ("account", "video", "post:1", str(path)),
+            )
+            connection.commit()
+        self.cache.retention = None
+        self.assertEqual(
+            self.cache.local_media(
+                ("video", "post:1"), "https://example.com/video.mp4"
+            ),
+            path,
+        )
+        self.get.assert_not_called()
+        self.assertEqual(
+            self.cache.connection.execute(
+                "SELECT saved_at FROM media_files"
+            ).fetchone()[0],
+            100,
+        )
+
+    def test_pruning_continues_after_one_file_cannot_be_deleted(self):
+        self.cache.retention = 60
+        blocked_key, removable_key = ("video", "blocked"), ("video", "removable")
+        with patch("igtgbot.cache.time", return_value=100):
+            blocked = self.cache.local_media(
+                blocked_key, "https://example.com/blocked.mp4"
+            )
+            removable = self.cache.local_media(
+                removable_key, "https://example.com/removable.mp4"
+            )
+        original = self.cache.delete_media
+
+        def remove(key):
+            if key == blocked_key:
+                raise PermissionError("file is read only")
+            original(key)
+
+        with (
+            patch("igtgbot.cache.time", return_value=160),
+            patch.object(self.cache, "delete_media", side_effect=remove),
+            self.assertLogs(level="WARNING"),
+        ):
+            self.cache.prune_media()
+        self.assertTrue(blocked.exists())
+        self.assertFalse(removable.exists())
+        self.assertEqual(
+            self.cache.connection.execute("SELECT asset FROM media_files").fetchall(),
+            [("blocked",)],
+        )
+        with patch("igtgbot.cache.time", return_value=160):
+            self.cache.prune_media()
+        self.assertFalse(blocked.exists())

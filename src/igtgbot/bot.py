@@ -41,8 +41,19 @@ def build_application(
     instagram_handler: InstagramHandler,
     error_handler: ErrorHandler,
 ) -> Application:
+    async def initialize(application: Application) -> None:
+        await instagram_handler.start_cleanup()
+        await set_commands(application)
+
+    async def shutdown(application: Application) -> None:
+        await instagram_handler.stop_cleanup()
+
     application = (
-        Application.builder().token(config.token).post_init(set_commands).build()
+        Application.builder()
+        .token(config.token)
+        .post_init(initialize)
+        .post_shutdown(shutdown)
+        .build()
     )
     application.add_error_handler(error_handler.error_handler)
     application.add_handler(CommandHandler("start", start))
@@ -61,7 +72,7 @@ def bot(config: BotConfig) -> None:
             config.whitelist,
             cache_path=config.cache_path,
             metadata_ttl=config.metadata_ttl,
-            cache_media=config.cache_media,
+            media_retention=config.media_retention,
             media_dir=config.media_dir,
             bot_id=config.token.split(":", 1)[0],
         ) as instagram_handler,

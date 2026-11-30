@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -69,7 +70,7 @@ class InstagramHandler:
         *,
         cache_path: str | Path = "igtgbot-cache.sqlite3",
         metadata_ttl: int = INSTAGRAM_CACHE_TTL,
-        cache_media: bool = False,
+        media_retention: int | None = 604800,
         media_dir: str | Path = "igtgbot-media",
         bot_id: str = "",
     ) -> None:
@@ -81,9 +82,11 @@ class InstagramHandler:
             login_user(self.client, ig_user)
 
         self.client.delay_range = [1, 3] if delay_range is None else delay_range
-        self._store = Cache(cache_path, (ig_user or "").casefold(), bot_id, media_dir)
+        self._store = Cache(
+            cache_path, (ig_user or "").casefold(), bot_id, media_dir, media_retention
+        )
         self._metadata_ttl = metadata_ttl
-        self._cache_media = cache_media
+        self._cleanup_task: asyncio.Task[None] | None = None
         self._closed = False
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="instagram"
@@ -102,6 +105,31 @@ class InstagramHandler:
             self._closed = True
             self._executor.shutdown(wait=True, cancel_futures=True)
             self._store.close()
+
+    async def _prune_media(self) -> None:
+        try:
+            await self._call(self._store.prune_media)
+        except OSError, sqlite3.Error:
+            logging.warning("Could not prune retained media files")
+
+    async def start_cleanup(self) -> None:
+        await self._prune_media()
+        if self._store.retention is not None and self._store.retention > 0:
+            self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+
+    async def _cleanup_loop(self) -> None:
+        while True:
+            await asyncio.sleep(min(60, self._store.retention or 60))
+            await self._prune_media()
+
+    async def stop_cleanup(self) -> None:
+        if self._cleanup_task is not None:
+            self._cleanup_task.cancel()
+            try:
+                await self._cleanup_task
+            except asyncio.CancelledError:
+                pass
+            self._cleanup_task = None
 
     async def _call[T](self, operation: Callable[[], T]) -> T:
         # A cancelled await cannot stop a running request. One worker keeps the
@@ -207,15 +235,22 @@ class InstagramHandler:
                 key = (item.type, asset)
                 file_id = self._store.file_id(key) if use_cache else None
                 source: str | InputFile = file_id or str(item.media)
-                if self._cache_media:
+                if file_id is None:
                     try:
                         path = self._store.local_media(key, str(item.media))
-                        if file_id is None:
-                            source = InputFile(
-                                path.read_bytes(), filename=path.name, attach=True
-                            )
+                        source = InputFile(
+                            path.read_bytes(), filename=path.name, attach=True
+                        )
                     except OSError, requests.RequestException, ValueError:
-                        logging.warning("Could not cache Instagram media locally")
+                        logging.warning(
+                            "Could not download Instagram media; using fallback"
+                        )
+                    finally:
+                        if self._store.retention == 0:
+                            try:
+                                self._store.delete_media(key)
+                            except OSError:
+                                logging.warning("Could not remove temporary media file")
                 if file_id is not None:
                     cached_keys.append(key)
                 media.append(

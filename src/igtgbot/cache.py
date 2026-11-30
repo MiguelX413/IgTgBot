@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import sqlite3
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -10,12 +11,18 @@ import requests
 
 class Cache:
     def __init__(
-        self, path: str | Path, account: str, bot_id: str, media_dir: str | Path
+        self,
+        path: str | Path,
+        account: str,
+        bot_id: str,
+        media_dir: str | Path,
+        retention: int | None = 604800,
     ) -> None:
         self.path = str(path)
         self.account = account
         self.bot_id = bot_id
         self.media_dir = Path(media_dir)
+        self.retention = retention
         self._connection: sqlite3.Connection | None = None
 
     @property
@@ -38,10 +45,34 @@ class Cache:
                 );
                 CREATE TABLE IF NOT EXISTS media_files (
                     account TEXT NOT NULL, kind TEXT NOT NULL, asset TEXT NOT NULL,
-                    path TEXT NOT NULL,
+                    path TEXT NOT NULL, saved_at REAL,
                     PRIMARY KEY (account, kind, asset)
                 );
             """)
+            columns = {
+                row[1]
+                for row in self._connection.execute("PRAGMA table_info(media_files)")
+            }
+            if "saved_at" not in columns:
+                self._connection.execute(
+                    "ALTER TABLE media_files ADD COLUMN saved_at REAL"
+                )
+                self._connection.commit()
+            # Older archives predate retention tracking; preserve their file timestamps.
+            with self._connection:
+                for account, kind, asset, filename in self._connection.execute(
+                    "SELECT account, kind, asset, path FROM media_files "
+                    "WHERE saved_at IS NULL"
+                ).fetchall():
+                    try:
+                        saved_at = Path(filename).stat().st_mtime
+                    except OSError:
+                        saved_at = time()
+                    self._connection.execute(
+                        "UPDATE media_files SET saved_at=? "
+                        "WHERE account=? AND kind=? AND asset=?",
+                        (saved_at, account, kind, asset),
+                    )
         return self._connection
 
     def close(self) -> None:
@@ -91,13 +122,45 @@ class Cache:
                 (self.bot_id, *key),
             )
 
-    def local_media(self, key: tuple[str, str], url: str) -> Path:
+    def delete_media(self, key: tuple[str, str]) -> None:
         row = self.connection.execute(
             "SELECT path FROM media_files WHERE account=? AND kind=? AND asset=?",
             (self.account, *key),
         ).fetchone()
-        if row and Path(row[0]).is_file():
-            return Path(row[0])
+        if row:
+            Path(row[0]).unlink(missing_ok=True)
+        with self.connection:
+            self.connection.execute(
+                "DELETE FROM media_files WHERE account=? AND kind=? AND asset=?",
+                (self.account, *key),
+            )
+
+    def prune_media(self) -> None:
+        if self.retention is None:
+            return
+        rows = self.connection.execute(
+            "SELECT kind, asset FROM media_files "
+            "WHERE account=? AND (?=0 OR saved_at<=?)",
+            (self.account, self.retention, time() - self.retention),
+        ).fetchall()
+        for kind, asset in rows:
+            try:
+                self.delete_media((kind, asset))
+            except OSError:
+                logging.warning("Could not remove an expired media file")
+
+    def local_media(self, key: tuple[str, str], url: str) -> Path:
+        row = self.connection.execute(
+            "SELECT path, saved_at FROM media_files "
+            "WHERE account=? AND kind=? AND asset=?",
+            (self.account, *key),
+        ).fetchone()
+        if row:
+            if Path(row[0]).is_file() and (
+                self.retention is None or time() - row[1] < self.retention
+            ):
+                return Path(row[0])
+            self.delete_media(key)
         self.media_dir.mkdir(parents=True, exist_ok=True)
         name = hashlib.sha256(json.dumps((self.account, *key)).encode()).hexdigest()
         destination = (
@@ -131,8 +194,8 @@ class Cache:
             temporary.replace(destination)
             with self.connection:
                 self.connection.execute(
-                    "INSERT OR REPLACE INTO media_files VALUES (?, ?, ?, ?)",
-                    (self.account, *key, str(destination)),
+                    "INSERT OR REPLACE INTO media_files VALUES (?, ?, ?, ?, ?)",
+                    (self.account, *key, str(destination), time()),
                 )
             return destination
         finally:

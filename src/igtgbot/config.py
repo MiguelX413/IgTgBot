@@ -43,7 +43,7 @@ class BotConfig:
     whitelist: set[int] | None
     cache_path: str = "igtgbot-cache.sqlite3"
     metadata_ttl: int = 600
-    cache_media: bool = False
+    media_retention: int | None = 604800
     media_dir: str = "igtgbot-media"
 
 
@@ -83,14 +83,20 @@ def load_config(
         raise ValueError("WHITELIST must be a collection of positive user IDs or None.")
     cache_path = getattr(secrets, "CACHE_PATH", "igtgbot-cache.sqlite3")
     metadata_ttl = getattr(secrets, "METADATA_TTL", 600)
-    cache_media = getattr(secrets, "CACHE_MEDIA", False)
+    # Legacy archiving had no expiry; only an explicit setting may change that.
+    default_retention = (
+        None if getattr(secrets, "CACHE_MEDIA", False) is True else 604800
+    )
+    media_retention = getattr(secrets, "MEDIA_RETENTION", default_retention)
     media_dir = getattr(secrets, "MEDIA_DIR", "igtgbot-media")
     if not isinstance(cache_path, str) or not cache_path.strip():
         raise ValueError("CACHE_PATH must be a nonempty path string.")
     if type(metadata_ttl) is not int or metadata_ttl < 0:
         raise ValueError("METADATA_TTL must be a nonnegative number of seconds.")
-    if type(cache_media) is not bool:
-        raise ValueError("CACHE_MEDIA must be True or False.")
+    if media_retention is not None and (
+        type(media_retention) is not int or media_retention < 0
+    ):
+        raise ValueError("MEDIA_RETENTION must be nonnegative seconds or None.")
     if not isinstance(media_dir, str) or not media_dir.strip():
         raise ValueError("MEDIA_DIR must be a nonempty path string.")
     return BotConfig(
@@ -99,6 +105,6 @@ def load_config(
         whitelist=set(users) if users is not None else None,
         cache_path=cache_path,
         metadata_ttl=metadata_ttl,
-        cache_media=cache_media,
+        media_retention=media_retention,
         media_dir=media_dir,
     )

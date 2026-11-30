@@ -111,7 +111,8 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         constructor.assert_not_called()
         polling.assert_not_called()
         self.assertEqual(application.bot.token, config.token)
-        self.assertIs(application.post_init, set_commands)
+        self.assertIsNotNone(application.post_init)
+        self.assertIsNotNone(application.post_shutdown)
         handlers = application.handlers[0]
         commands = {
             command: handler.callback
@@ -158,7 +159,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 {123},
                 cache_path=config.cache_path,
                 metadata_ttl=config.metadata_ttl,
-                cache_media=config.cache_media,
+                media_retention=config.media_retention,
                 media_dir=config.media_dir,
                 bot_id="123456",
             )
@@ -171,3 +172,15 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
             build.return_value.run_polling.assert_called_once_with()
             instagram.return_value.__exit__.assert_called_once()
             errors.return_value.__exit__.assert_called_once()
+
+    async def test_application_hooks_manage_cleanup_and_command_menu(self):
+        config = BotConfig("123456:test-token", "example", {123})
+        instagram = create_autospec(InstagramHandler, instance=True)
+        errors = create_autospec(ErrorHandler, instance=True)
+        with patch("igtgbot.bot.set_commands", new_callable=AsyncMock) as commands:
+            application = build_application(config, instagram, errors)
+            await application.post_init(application)
+            instagram.start_cleanup.assert_awaited_once_with()
+            commands.assert_awaited_once_with(application)
+            await application.post_shutdown(application)
+            instagram.stop_cleanup.assert_awaited_once_with()

@@ -1,9 +1,12 @@
+import tempfile
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, create_autospec, patch
 
 from instagrapi.types import Media, Resource, UserShort
+from media_fixtures import download_response, source
 from telegram import InputMediaPhoto, InputMediaVideo, Message
 from telegram.constants import MediaGroupLimit
 
@@ -13,9 +16,16 @@ from igtgbot.instagram import InstagramHandler
 
 class CarouselTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.media_dir = directory / "media"
+        self.enterContext(
+            patch("igtgbot.cache.requests.get", side_effect=download_response)
+        )
         self.enterContext(patch("igtgbot.instagram.Client"))
         self.handler = self.enterContext(
-            InstagramHandler(None, {123}, cache_path=":memory:")
+            InstagramHandler(
+                None, {123}, cache_path=":memory:", media_dir=self.media_dir
+            )
         )
 
     async def send_carousel(self, count, *, photo_last=False, long_caption=False):
@@ -93,7 +103,7 @@ class CarouselTests(unittest.IsolatedAsyncioTestCase):
         for index, (item, resource) in enumerate(zip(sent, resources, strict=True)):
             expected = captions.short_caption(index)
             self.assertEqual(
-                item.media, str(resource.video_url or resource.thumbnail_url)
+                source(item.media), str(resource.video_url or resource.thumbnail_url)
             )
             self.assertEqual(item.caption, expected.text)
             self.assertEqual(item.caption_entities, tuple(expected.entities))

@@ -1,12 +1,15 @@
 import asyncio
+import tempfile
 import threading
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from instagrapi import Client
 from instagrapi.types import Media, Resource, Story, User, UserShort
+from media_fixtures import download_response, source
 from telegram import (
     InlineQueryResultCachedPhoto,
     InlineQueryResultCachedVideo,
@@ -76,10 +79,17 @@ def message():
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.media_dir = directory / "media"
+        self.enterContext(
+            patch("igtgbot.cache.requests.get", side_effect=download_response)
+        )
         client = self.enterContext(patch("igtgbot.instagram.Client"))
         self.client = client.return_value
         self.handler = self.enterContext(
-            InstagramHandler(None, {123}, cache_path=":memory:")
+            InstagramHandler(
+                None, {123}, cache_path=":memory:", media_dir=self.media_dir
+            )
         )
         self.client.media_info.return_value = post()
         self.client.story_info.return_value = Story(
@@ -175,7 +185,11 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.client.user_info.assert_called_once_with("Example", use_cache=False)
 
     async def test_caches_are_not_shared_between_handlers(self):
-        other = self.enterContext(InstagramHandler(None, {123}, cache_path=":memory:"))
+        other = self.enterContext(
+            InstagramHandler(
+                None, {123}, cache_path=":memory:", media_dir=self.media_dir
+            )
+        )
         await self.handler._media_info("code")
         await other._media_info("code")
         self.assertEqual(self.client.media_info.call_count, 2)
@@ -187,8 +201,10 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         ]:
             with self.subTest(type=media_type):
                 target = message()
-                source = media_type("https://example.com/original", caption="old")
-                await self.handler._send_media(target, [("post:1", source)])
+                original_item = media_type(
+                    "https://example.com/original", caption="old"
+                )
+                await self.handler._send_media(target, [("post:1", original_item)])
                 current = media_type(
                     "https://example.com/refreshed",
                     caption="Hi 😀",
@@ -198,7 +214,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 calls = getattr(target, method).await_args_list
                 argument = "photo" if media_type is InputMediaPhoto else "video"
                 self.assertEqual(
-                    calls[0].kwargs[argument], "https://example.com/original"
+                    source(calls[0].kwargs[argument]), "https://example.com/original"
                 )
                 self.assertEqual(calls[1].kwargs[argument], expected)
                 self.assertEqual(calls[1].kwargs["caption"], "Hi 😀")
@@ -216,9 +232,9 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         async def album(*, media, do_quote):
             deliveries.extend(media)
             return [
-                sent_video(f"id:{item.media}")
+                sent_video(f"id:{source(item.media)}")
                 if isinstance(item, InputMediaVideo)
-                else sent_photo(f"id:{item.media}")
+                else sent_photo(f"id:{source(item.media)}")
                 for item in media
             ]
 
@@ -230,7 +246,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                     caption_entities=kwargs["caption_entities"],
                 )
             )
-            return sent_photo(f"id:{photo}")
+            return sent_photo(f"id:{source(photo)}")
 
         target.reply_media_group.side_effect = album
         target.reply_photo.side_effect = photo
@@ -243,7 +259,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.client.media_info.assert_called_once()
         self.assertEqual(len(deliveries), 22)
         for original, repeated in zip(deliveries[:11], deliveries[11:], strict=True):
-            self.assertEqual(repeated.media, f"id:{original.media}")
+            self.assertEqual(repeated.media, f"id:{source(original.media)}")
             self.assertEqual(repeated.caption, original.caption)
             self.assertEqual(repeated.caption_entities, original.caption_entities)
         self.assertEqual(
@@ -335,7 +351,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         ]
         await self.handler._send_media(target, [("post:1", item)])
         self.assertEqual(
-            [c.kwargs["photo"] for c in target.reply_photo.await_args_list],
+            [source(c.kwargs["photo"]) for c in target.reply_photo.await_args_list],
             ["photo-id", item.media],
         )
         self.assertEqual(
@@ -372,7 +388,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 target, [(asset, InputMediaPhoto(f"https://example.com/{asset}.jpg"))]
             )
         self.assertEqual(
-            [c.kwargs["photo"] for c in target.reply_photo.await_args_list],
+            [source(c.kwargs["photo"]) for c in target.reply_photo.await_args_list],
             [
                 "https://example.com/a.jpg",
                 "https://example.com/b.jpg",
@@ -385,7 +401,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             target, [("b", InputMediaVideo("https://example.com/video.mp4"))]
         )
         self.assertEqual(
-            target.reply_video.await_args.kwargs["video"],
+            source(target.reply_video.await_args.kwargs["video"]),
             "https://example.com/video.mp4",
         )
 
@@ -444,7 +460,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             ["photo-id", "video-id"],
         )
         self.assertEqual(
-            [item.media for item in attempts[1].kwargs["media"]],
+            [source(item.media) for item in attempts[1].kwargs["media"]],
             [item.media for _, item in items],
         )
         self.assertEqual(
