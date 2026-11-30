@@ -1,30 +1,12 @@
 #!/usr/bin/env python3
-import asyncio
 import logging
-import sqlite3
-from asyncio import sleep
 from collections.abc import Awaitable, Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from itertools import batched
 from pathlib import Path
-from time import monotonic, time
-from types import TracebackType
 from uuid import uuid4
 
 import requests
-from instagrapi import Client
-from instagrapi.exceptions import (
-    ClientConnectionError,
-    ClientError,
-    ClientIncompleteReadError,
-    ClientJSONDecodeError,
-    ClientRequestTimeout,
-    ClientThrottledError,
-    PleaseWaitFewMinutes,
-    RateLimitError,
-)
-from instagrapi.types import Media, Story, User
 from telegram import (
     InlineQueryResult,
     InlineQueryResultArticle,
@@ -43,14 +25,12 @@ from telegram.constants import MediaGroupLimit, MessageLimit
 from telegram.error import BadRequest
 from telegram.ext import CallbackContext
 
-from igtgbot.cache import Cache
 from igtgbot.captions import MediaCaptions, StoryCaptions, UserCaptions
 from igtgbot.exceptions import MediaUnavailable
 from igtgbot.formatted_text import shorten_formatted_text
-from igtgbot.login import login_user
+from igtgbot.instagram_client import INSTAGRAM_CACHE_TTL, InstagramClient
 
 MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
-INSTAGRAM_CACHE_TTL = 600
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +43,6 @@ def _invalid_file_id(error: BadRequest) -> bool:
 
 
 class InstagramHandler:
-    client: Client
-    whitelist: set[int] | None
-
     def __init__(
         self,
         ig_user: str | None,
@@ -80,267 +57,31 @@ class InstagramHandler:
         instagram_request_interval: float = 10.0,
     ) -> None:
         self.whitelist = whitelist
-
-        self.client = Client()
-
-        if ig_user is not None:
-            login_user(self.client, ig_user)
-
-        self.client.delay_range = [1, 3] if delay_range is None else delay_range
-        self._store = Cache(
-            cache_path, (ig_user or "").casefold(), bot_id, media_dir, media_retention
-        )
-        self._request_interval = instagram_request_interval
-        self._last_lookup: float | None = None
-        self._lookup_lock = asyncio.Lock()
-        self._metadata_ttl = metadata_ttl
-        self._cleanup_task: asyncio.Task[None] | None = None
-        self._closed = False
-        self._executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="instagram"
+        self.instagram = InstagramClient(
+            ig_user,
+            delay_range,
+            cache_path=cache_path,
+            metadata_ttl=metadata_ttl,
+            media_retention=media_retention,
+            media_dir=media_dir,
+            bot_id=bot_id,
+            instagram_request_interval=instagram_request_interval,
         )
 
     def __enter__(self):
         return self
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        if not self._closed:
-            self._closed = True
-            self._executor.shutdown(wait=True, cancel_futures=True)
-            self._store.close()
-
-    async def _prune_media(self) -> None:
-        try:
-            await self._call(self._store.prune_media)
-        except OSError, sqlite3.Error:
-            logging.warning("Could not prune retained media files")
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.instagram.__exit__(exc_type, exc_val, exc_tb)
 
     async def start_cleanup(self) -> None:
-        await self._prune_media()
-        if self._store.retention is not None and self._store.retention > 0:
-            self._cleanup_task = asyncio.create_task(self._cleanup_loop())
-
-    async def _cleanup_loop(self) -> None:
-        while True:
-            await asyncio.sleep(min(60, self._store.retention or 60))
-            await self._prune_media()
+        await self.instagram.start_cleanup()
 
     async def stop_cleanup(self) -> None:
-        if self._cleanup_task is not None:
-            self._cleanup_task.cancel()
-            try:
-                await self._cleanup_task
-            except asyncio.CancelledError:
-                pass
-            self._cleanup_task = None
-
-    async def _call[T](self, operation: Callable[[], T]) -> T:
-        # A cancelled await cannot stop a running request. One worker keeps the
-        # client serialized until that request actually finishes.
-        return await asyncio.get_running_loop().run_in_executor(
-            self._executor, operation
-        )
-
-    async def _lookup[T](
-        self, operation: Callable[[], T], *, kind: str, refresh: bool = False
-    ) -> T:
-        # Callers hold _lookup_lock. Read timing on the worker so a cancelled
-        # caller's running lookup finishes before we calculate the next delay.
-        remaining = await self._call(
-            lambda: (
-                0
-                if self._last_lookup is None
-                else self._request_interval - (monotonic() - self._last_lookup)
-            )
-        )
-        if remaining > 0:
-            logger.debug("Instagram lookup waiting %.2fs: kind=%s", remaining, kind)
-            await sleep(remaining)
-
-        def request() -> T:
-            started = monotonic()
-            self._last_lookup = started
-            try:
-                result = operation()
-            except Exception as error:
-                logger.warning(
-                    "Instagram lookup failed: kind=%s refresh=%s "
-                    "duration=%.2fs error=%s",
-                    kind,
-                    refresh,
-                    monotonic() - started,
-                    type(error).__name__,
-                )
-                raise
-            logger.info(
-                "Instagram lookup completed: kind=%s refresh=%s duration=%.2fs",
-                kind,
-                refresh,
-                monotonic() - started,
-            )
-            return result
-
-        return await self._call(request)
-
-    async def _cached[T: Media | Story | User](
-        self, key: tuple[str, str], model: type[T], operation: Callable[[], T]
-    ) -> T:
-        def read() -> tuple[T | None, bool]:
-            entry = self._store.metadata(key)
-            if entry is not None:
-                try:
-                    cached = model.model_validate_json(entry[1])
-                except ValueError:
-                    self._store.delete_metadata(key)
-                else:
-                    fresh = time() - entry[0] < self._metadata_ttl
-                    if fresh:
-                        logger.debug("Metadata cache hit: kind=%s", key[0])
-                    return cached, fresh
-            return None, False
-
-        cached, fresh = await self._call(read)
-        if fresh and cached is not None:
-            return cached
-        async with self._lookup_lock:
-            # Another caller may have fetched this key while we waited.
-            cached, fresh = await self._call(read)
-            if fresh and cached is not None:
-                return cached
-
-            def request() -> T:
-                result = operation()
-                self._store.save_metadata(key, result.model_dump_json())
-                return result
-
-            try:
-                logger.debug("Metadata cache miss or expired: kind=%s", key[0])
-                result = await self._lookup(request, kind=key[0])
-            except (
-                ClientError,
-                requests.ConnectionError,
-                requests.Timeout,
-                TimeoutError,
-                ConnectionError,
-            ) as error:
-                temporary = isinstance(
-                    error,
-                    (
-                        ClientConnectionError,
-                        ClientRequestTimeout,
-                        ClientThrottledError,
-                        ClientIncompleteReadError,
-                        ClientJSONDecodeError,
-                        PleaseWaitFewMinutes,
-                        RateLimitError,
-                        requests.ConnectionError,
-                        requests.Timeout,
-                        TimeoutError,
-                        ConnectionError,
-                    ),
-                ) or (
-                    isinstance(error, ClientError)
-                    and error.code is not None
-                    and 500 <= error.code < 600
-                )
-                if cached is None or not temporary:
-                    raise
-                logging.warning(
-                    "Instagram unavailable; using cached %s metadata", key[0]
-                )
-                return cached
-            return result
-
-    async def _media_info(self, shortcode: str) -> Media:
-        return await self._cached(
-            ("media", shortcode),
-            Media,
-            lambda: self.client.media_info(
-                self.client.media_pk_from_code(shortcode), use_cache=False
-            ),
-        )
-
-    async def _story_info(self, media_id: str) -> Story:
-        return await self._cached(
-            ("story", media_id),
-            Story,
-            lambda: self.client.story_info(media_id, use_cache=False),
-        )
-
-    async def _user_info(self, value: str, is_id: bool) -> User:
-        return await self._cached(
-            ("user_id" if is_id else "username", value if is_id else value.casefold()),
-            User,
-            lambda: (
-                self.client.user_info(value, use_cache=False)
-                if is_id
-                else self.client.user_info_by_username(value, use_cache=False)
-            ),
-        )
-
-    def _url_refresher(
-        self, key: tuple[str, str]
-    ) -> Callable[[str, str], Awaitable[str | None]]:
-        urls: dict[tuple[str, str], str | None] | None = None
-
-        async def refresh(asset: str, media_type: str) -> str | None:
-            nonlocal urls
-
-            def fetch() -> dict[tuple[str, str], str | None]:
-                kind, value = key
-                if kind == "media":
-                    result = self.client.media_info(
-                        self.client.media_pk_from_code(value), use_cache=False
-                    )
-                    nodes = result.resources if result.media_type == 8 else [result]
-                    prefix = "post"
-                elif kind == "story":
-                    result = self.client.story_info(value, use_cache=False)
-                    nodes = [result]
-                    prefix = "story"
-                else:
-                    result = (
-                        self.client.user_info(value, use_cache=False)
-                        if kind == "user_id"
-                        else self.client.user_info_by_username(value, use_cache=False)
-                    )
-                    self._store.save_metadata(key, result.model_dump_json())
-                    if not asset.startswith(f"profile:{result.pk}:"):
-                        return {}
-                    return {
-                        ("photo", asset): str(result.profile_pic_url)
-                        if result.profile_pic_url
-                        else None
-                    }
-                self._store.save_metadata(key, result.model_dump_json())
-                urls = {}
-                for node in nodes:
-                    urls[("photo", f"{prefix}:{node.pk}")] = (
-                        str(node.thumbnail_url) if node.thumbnail_url else None
-                    )
-                    urls[("video", f"{prefix}:{node.pk}")] = (
-                        str(node.video_url) if node.video_url else None
-                    )
-                return urls
-
-            if urls is None:
-                urls = {}
-                async with self._lookup_lock:
-                    urls = await self._lookup(fetch, kind=key[0], refresh=True)
-            url = urls.get((media_type, asset))
-            if not url:
-                logger.warning("CDN refresh has no matching media URL: kind=%s", key[0])
-            return url
-
-        return refresh
+        await self.instagram.stop_cleanup()
 
     async def _file_id(self, key: tuple[str, str]) -> str | None:
-        file_id = await self._call(lambda: self._store.file_id(key))
+        file_id = await self.instagram.call(lambda: self.instagram.store.file_id(key))
         if file_id is not None:
             logger.debug("Telegram file ID cache hit: kind=%s", key[0])
         return file_id
@@ -363,27 +104,27 @@ class InstagramHandler:
 
                 def prepare_file() -> InputFile:
                     try:
-                        path = self._store.local_media(key, url)
+                        path = self.instagram.store.local_media(key, url)
                         return InputFile(
                             path.read_bytes(), filename=path.name, attach=True
                         )
                     finally:
-                        if self._store.retention == 0:
+                        if self.instagram.store.retention == 0:
                             try:
-                                self._store.delete_media(key)
+                                self.instagram.store.delete_media(key)
                             except OSError:
                                 logging.warning("Could not remove temporary media file")
 
                 try:
                     try:
-                        source = await self._call(prepare_file)
+                        source = await self.instagram.call(prepare_file)
                     except requests.RequestException, ValueError:
                         if refresh is None:
                             raise
                         url = await refresh(asset, item.type) or ""
                         if not url:
                             raise MediaUnavailable() from None
-                        source = await self._call(prepare_file)
+                        source = await self.instagram.call(prepare_file)
                 except OSError, requests.RequestException, ValueError:
                     if not url:
                         raise MediaUnavailable() from None
@@ -439,7 +180,9 @@ class InstagramHandler:
                 raise
             logger.warning("Telegram rejected cached file IDs; retrying upload")
             for key in cached_keys:
-                await self._call(partial(self._store.delete_file_id, key))
+                await self.instagram.call(
+                    partial(self.instagram.store.delete_file_id, key)
+                )
             media, _ = await self._prepare_media(
                 items, use_cache=False, refresh=refresh
             )
@@ -453,7 +196,9 @@ class InstagramHandler:
                 file_id = photos[-1].file_id if photos else None
             if isinstance(file_id, str) and file_id:
                 key = (item.type, asset)
-                await self._call(partial(self._store.save_file_id, key, file_id))
+                await self.instagram.call(
+                    partial(self.instagram.store.save_file_id, key, file_id)
+                )
         return replies
 
     async def _inline_result(
@@ -548,7 +293,7 @@ class InstagramHandler:
             return
 
         shortcode: str = update.inline_query.query
-        media = await self._media_info(shortcode)
+        media = await self.instagram.media_info(shortcode)
         logging.info(str(media.__dict__))
         results: list[InlineQueryResult] = []
         fallbacks: dict[int, InlineQueryResult] = {}
@@ -604,7 +349,9 @@ class InstagramHandler:
                 "Telegram rejected cached inline file IDs; retrying with URLs"
             )
             for key in cached_keys:
-                await self._call(partial(self._store.delete_file_id, key))
+                await self.instagram.call(
+                    partial(self.instagram.store.delete_file_id, key)
+                )
             for index, result in fallbacks.items():
                 results[index] = result
             await update.inline_query.answer(results, cache_time=0, is_personal=True)
@@ -631,12 +378,12 @@ class InstagramHandler:
             return
 
         shortcode: str = context.args[0]
-        media = await self._media_info(shortcode)
+        media = await self.instagram.media_info(shortcode)
         logging.info(str(media.__dict__))
 
         post_captions = MediaCaptions(media)
         long = post_captions.long_caption()
-        refresh = self._url_refresher(("media", shortcode))
+        refresh = self.instagram.url_refresher(("media", shortcode))
 
         if media.media_type == 8:  # Album
             if not media.resources:
@@ -727,7 +474,7 @@ class InstagramHandler:
             await update.message.reply_text("Invalid storyitem ID.", do_quote=True)
             return
 
-        story_item = await self._story_info(str(media_id))
+        story_item = await self.instagram.story_info(str(media_id))
         logging.info(str(story_item.__dict__))
 
         story_item_captions = StoryCaptions(story_item)
@@ -748,7 +495,7 @@ class InstagramHandler:
             await self._send_media(
                 update.message,
                 [(f"story:{story_item.pk}", item)],
-                refresh=self._url_refresher(("story", str(media_id))),
+                refresh=self.instagram.url_refresher(("story", str(media_id))),
             )
         )[-1]
         long = story_item_captions.long_caption()
@@ -779,7 +526,7 @@ class InstagramHandler:
             )
             return
         id_or_username = context.args[0]
-        user = await self._user_info(id_or_username, is_id)
+        user = await self.instagram.user_info(id_or_username, is_id)
         logging.info(str(user.__dict__))
 
         profile_captions = UserCaptions(user)
@@ -793,7 +540,7 @@ class InstagramHandler:
             await self._send_media(
                 update.message,
                 [(f"profile:{user.pk}:{user.profile_pic_url or ''}", item)],
-                refresh=self._url_refresher(
+                refresh=self.instagram.url_refresher(
                     ("user_id" if is_id else "username", id_or_username)
                 ),
             )

@@ -53,7 +53,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                     if media_type == 8
                     else [],
                 )
-                with patch("igtgbot.instagram.Client") as client:
+                with patch("igtgbot.instagram_client.Client") as client:
                     client.return_value.media_info.return_value = media
                     handler = self.enterContext(
                         InstagramHandler(None, None, cache_path=":memory:")

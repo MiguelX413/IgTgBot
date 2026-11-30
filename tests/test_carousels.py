@@ -21,7 +21,7 @@ class CarouselTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(
             patch("igtgbot.cache.requests.get", side_effect=download_response)
         )
-        self.enterContext(patch("igtgbot.instagram.Client"))
+        self.enterContext(patch("igtgbot.instagram_client.Client"))
         self.handler = self.enterContext(
             InstagramHandler(
                 None,
@@ -99,7 +99,7 @@ class CarouselTests(unittest.IsolatedAsyncioTestCase):
         message.reply_media_group.side_effect = album
         message.reply_photo.side_effect = photo
         message.reply_video.side_effect = video
-        with patch.object(self.handler, "_media_info", return_value=media):
+        with patch.object(self.handler.instagram, "media_info", return_value=media):
             await self.handler.posts(
                 SimpleNamespace(message=message), SimpleNamespace(args=["shortcode"])
             )

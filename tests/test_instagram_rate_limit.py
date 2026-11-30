@@ -21,12 +21,14 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.now = 0.0
         self.starts = []
-        self.client = self.enterContext(patch("igtgbot.instagram.Client")).return_value
+        self.client = self.enterContext(
+            patch("igtgbot.instagram_client.Client")
+        ).return_value
         self.enterContext(
-            patch("igtgbot.instagram.monotonic", side_effect=lambda: self.now)
+            patch("igtgbot.instagram_client.monotonic", side_effect=lambda: self.now)
         )
         self.sleep = self.enterContext(
-            patch("igtgbot.instagram.sleep", side_effect=self.advance)
+            patch("igtgbot.instagram_client.sleep", side_effect=self.advance)
         )
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.handler = self.enterContext(
@@ -49,26 +51,26 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_cache_misses_share_one_interval(self):
         self.client.media_info.side_effect = self.lookup
         await asyncio.gather(
-            *(self.handler._media_info(code) for code in ["a", "b", "c"])
+            *(self.handler.instagram.media_info(code) for code in ["a", "b", "c"])
         )
         self.assertEqual(self.starts, [0, 2, 4])
         self.assertEqual(self.sleep.call_count, 2)
 
     async def test_fresh_cache_hit_does_not_wait_or_consume_interval(self):
         self.client.media_info.side_effect = self.lookup
-        await self.handler._media_info("a")
+        await self.handler.instagram.media_info("a")
         self.now = 0.5
-        await self.handler._media_info("a")
+        await self.handler.instagram.media_info("a")
         self.sleep.assert_not_called()
-        await self.handler._media_info("b")
+        await self.handler.instagram.media_info("b")
         self.assertEqual(self.starts, [0, 2])
         self.sleep.assert_called_once_with(1.5)
 
     async def test_expired_metadata_is_rate_limited(self):
-        self.handler._metadata_ttl = 0
+        self.handler.instagram._metadata_ttl = 0
         self.client.media_info.side_effect = self.lookup
-        await self.handler._media_info("a")
-        await self.handler._media_info("a")
+        await self.handler.instagram.media_info("a")
+        await self.handler.instagram.media_info("a")
         self.assertEqual(self.starts, [0, 2])
 
     async def test_elapsed_lookup_time_counts_towards_interval(self):
@@ -78,8 +80,8 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         self.client.media_info.side_effect = slow
-        await self.handler._media_info("a")
-        await self.handler._media_info("b")
+        await self.handler.instagram.media_info("a")
+        await self.handler.instagram.media_info("b")
         self.sleep.assert_not_called()
         self.assertEqual(self.starts, [0, 3])
 
@@ -96,10 +98,10 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
         ]:
             method.side_effect = fail
         for operation in [
-            lambda: self.handler._media_info("a"),
-            lambda: self.handler._story_info("123"),
-            lambda: self.handler._user_info("123", True),
-            lambda: self.handler._user_info("example", False),
+            lambda: self.handler.instagram.media_info("a"),
+            lambda: self.handler.instagram.story_info("123"),
+            lambda: self.handler.instagram.user_info("123", True),
+            lambda: self.handler.instagram.user_info("example", False),
         ]:
             with self.assertRaises(RuntimeError):
                 await operation()
@@ -107,7 +109,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cdn_refreshes_share_interval_for_all_kinds(self):
         self.client.media_info.side_effect = self.lookup
-        await self.handler._media_info("a")
+        await self.handler.instagram.media_info("a")
 
         def fail(*args, **kwargs):
             self.starts.append(self.now)
@@ -126,7 +128,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             ("user_id", "123"),
             ("username", "example"),
         ]:
-            refresh = self.handler._url_refresher(key)
+            refresh = self.handler.instagram.url_refresher(key)
             with self.assertRaises(RuntimeError):
                 await refresh("asset", "photo")
             # Reusing the same refresher never performs another lookup.
@@ -135,7 +137,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_download_failure_refresh_waits_but_cached_media_does_not(self):
         self.client.media_info.side_effect = self.lookup
-        media = await self.handler._media_info("a")
+        media = await self.handler.instagram.media_info("a")
         items = [("post:1", InputMediaPhoto(str(media.thumbnail_url)))]
         with patch(
             "igtgbot.cache.requests.get",
@@ -145,14 +147,16 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             ],
         ) as download:
             await self.handler._send_media(
-                message(), items, refresh=self.handler._url_refresher(("media", "a"))
+                message(),
+                items,
+                refresh=self.handler.instagram.url_refresher(("media", "a")),
             )
             self.assertEqual(self.starts, [0, 2])
             self.sleep.reset_mock()
             # Telegram ID bypasses both downloads and lookup pacing.
             await self.handler._send_media(message(), items)
-            await self.handler._call(
-                lambda: self.handler._store.delete_file_id(("photo", "post:1"))
+            await self.handler.instagram.call(
+                lambda: self.handler.instagram.store.delete_file_id(("photo", "post:1"))
             )
             # Retained file also bypasses lookup pacing.
             await self.handler._send_media(message(), items)
@@ -160,16 +164,16 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             self.sleep.assert_not_called()
 
     async def test_zero_disables_spacing(self):
-        self.handler._request_interval = 0
+        self.handler.instagram._request_interval = 0
         self.client.media_info.side_effect = self.lookup
-        await self.handler._media_info("a")
-        await self.handler._media_info("b")
+        await self.handler.instagram.media_info("a")
+        await self.handler.instagram.media_info("b")
         self.assertEqual(self.starts, [0, 0])
         self.sleep.assert_not_called()
 
     async def test_cached_metadata_and_media_bypass_waiting_lookups_and_refreshes(self):
         self.client.media_info.side_effect = self.lookup
-        media = await self.handler._media_info("a")
+        media = await self.handler.instagram.media_info("a")
         items = [("post:1", InputMediaPhoto(str(media.thumbnail_url)))]
         with patch("igtgbot.cache.requests.get", side_effect=download_response):
             await self.handler._send_media(message(), items)
@@ -185,24 +189,26 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
 
                     self.sleep.side_effect = wait
                     operation = (
-                        self.handler._url_refresher(("media", "a"))("post:1", "photo")
+                        self.handler.instagram.url_refresher(("media", "a"))(
+                            "post:1", "photo"
+                        )
                         if refreshing
-                        else self.handler._media_info("b")
+                        else self.handler.instagram.media_info("b")
                     )
                     task = asyncio.create_task(operation)
                     try:
                         await asyncio.wait_for(started.wait(), 1)
                         calls = self.client.media_info.call_count
                         cached = await asyncio.wait_for(
-                            self.handler._media_info("a"), 1
+                            self.handler.instagram.media_info("a"), 1
                         )
                         self.assertEqual(cached, media)
                         # Both Telegram IDs and retained files must remain accessible.
                         await asyncio.wait_for(
                             self.handler._send_media(message(), items), 1
                         )
-                        await self.handler._call(
-                            lambda: self.handler._store.delete_file_id(
+                        await self.handler.instagram.call(
+                            lambda: self.handler.instagram.store.delete_file_id(
                                 ("photo", "post:1")
                             )
                         )
@@ -218,7 +224,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancelling_interval_wait_does_not_consume_a_slot(self):
         self.client.media_info.side_effect = self.lookup
-        await self.handler._media_info("a")
+        await self.handler.instagram.media_info("a")
         started = asyncio.Event()
 
         async def wait(seconds):
@@ -226,7 +232,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.sleep.side_effect = wait
-        task = asyncio.create_task(self.handler._media_info("b"))
+        task = asyncio.create_task(self.handler.instagram.media_info("b"))
         try:
             await asyncio.wait_for(started.wait(), 1)
         finally:
@@ -234,7 +240,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
         self.sleep.side_effect = self.advance
-        await self.handler._media_info("c")
+        await self.handler.instagram.media_info("c")
         self.assertEqual(self.starts, [0, 2])
         self.assertEqual(self.client.media_info.call_count, 2)
 
@@ -250,7 +256,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         self.client.media_info.side_effect = blocked
-        task = asyncio.create_task(self.handler._media_info("a"))
+        task = asyncio.create_task(self.handler.instagram.media_info("a"))
         next_task = None
         try:
             self.assertTrue(
@@ -260,7 +266,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
             self.client.media_info.side_effect = self.lookup
-            next_task = asyncio.create_task(self.handler._media_info("b"))
+            next_task = asyncio.create_task(self.handler.instagram.media_info("b"))
             await asyncio.sleep(0)
             self.assertEqual(self.starts, [0])
         finally:
@@ -271,7 +277,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_application_processes_cached_update_while_another_waits(self):
         self.client.media_info.side_effect = self.lookup
-        await self.handler._media_info("cached")
+        await self.handler.instagram.media_info("cached")
         waiting = asyncio.Event()
         release = asyncio.Event()
         replied = asyncio.Event()
@@ -282,7 +288,7 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
             self.advance(seconds)
 
         async def handle(code, context):
-            await self.handler._media_info(code)
+            await self.handler.instagram.media_info(code)
             if code == "cached":
                 replied.set()
 
@@ -317,14 +323,14 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
         self,
     ):
         self.client.media_info.side_effect = self.lookup
-        with self.assertLogs("igtgbot.instagram", level="DEBUG") as logs:
-            await self.handler._media_info("private-shortcode")
-            await self.handler._media_info("private-shortcode")
+        with self.assertLogs("igtgbot.instagram_client", level="DEBUG") as logs:
+            await self.handler.instagram.media_info("private-shortcode")
+            await self.handler.instagram.media_info("private-shortcode")
             self.client.media_info.side_effect = requests.ConnectionError("secret-url")
             with self.assertRaises(requests.ConnectionError):
-                await self.handler._url_refresher(("media", "private-shortcode"))(
-                    "post:1", "photo"
-                )
+                await self.handler.instagram.url_refresher(
+                    ("media", "private-shortcode")
+                )("post:1", "photo")
         output = "\n".join(logs.output)
         self.assertIn("Instagram lookup completed: kind=media", output)
         self.assertIn("duration=", output)

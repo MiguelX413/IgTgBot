@@ -25,7 +25,9 @@ from igtgbot.instagram import InstagramHandler
 class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.client = self.enterContext(patch("igtgbot.instagram.Client")).return_value
+        self.client = self.enterContext(
+            patch("igtgbot.instagram_client.Client")
+        ).return_value
         self.handler = self.enterContext(
             InstagramHandler(
                 None,
@@ -78,8 +80,8 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.handler._send_media(
             self.target, [("post:1", InputMediaPhoto(str(original.thumbnail_url)))]
         )
-        await self.handler._call(
-            lambda: self.handler._store.delete_file_id(("photo", "post:1"))
+        await self.handler.instagram.call(
+            lambda: self.handler.instagram.store.delete_file_id(("photo", "post:1"))
         )
         self.client.media_info.return_value = original.model_copy(
             update={"thumbnail_url": None}
@@ -125,7 +127,8 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.client.media_info.call_count, 2)
         self.assertEqual(
-            (await self.handler._media_info("code")).thumbnail_url, fresh.thumbnail_url
+            (await self.handler.instagram.media_info("code")).thumbnail_url,
+            fresh.thumbnail_url,
         )
         self.assertEqual(self.client.media_info.call_count, 2)
 
@@ -204,8 +207,10 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
         result = query.answer.await_args.args[0][0]
         self.assertIsInstance(result, InlineQueryResultArticle)
         self.assertNotIn('"thumbnail_url"', result.to_json())
-        await self.handler._call(
-            lambda: self.handler._store.save_file_id(("video", "post:1"), "video-id")
+        await self.handler.instagram.call(
+            lambda: self.handler.instagram.store.save_file_id(
+                ("video", "post:1"), "video-id"
+            )
         )
         await self.handler.inlinequery(SimpleNamespace(inline_query=query), None)
         self.assertIsInstance(
@@ -298,16 +303,20 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     else self.client.user_info_by_username
                 )
                 method.return_value = user
-                await self.handler._call(
-                    lambda: self.handler._store.delete_file_id(("photo", "profile:2:"))
+                await self.handler.instagram.call(
+                    lambda: self.handler.instagram.store.delete_file_id(
+                        ("photo", "profile:2:")
+                    )
                 )
-                await self.handler._call(
-                    lambda: self.handler._store.delete_media(("photo", "profile:2:"))
+                await self.handler.instagram.call(
+                    lambda: self.handler.instagram.store.delete_media(
+                        ("photo", "profile:2:")
+                    )
                 )
                 target = message()
                 with patch.object(
-                    self.handler,
-                    "_user_info",
+                    self.handler.instagram,
+                    "user_info",
                     return_value=user.model_copy(update={"profile_pic_url": None}),
                 ):
                     await callback(
@@ -333,7 +342,7 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.media_info.call_count, 2)
 
     async def test_failed_refresh_is_not_repeated_for_other_assets(self):
-        refresh = self.handler._url_refresher(("media", "code"))
+        refresh = self.handler.instagram.url_refresher(("media", "code"))
         self.client.media_info.side_effect = requests.ConnectionError("offline")
         with self.assertRaises(requests.ConnectionError):
             await refresh("post:10", "photo")
@@ -354,5 +363,5 @@ class MediaRecoveryTests(unittest.IsolatedAsyncioTestCase):
             is_business=False,
         )
         self.client.user_info_by_username.return_value = user
-        refresh = self.handler._url_refresher(("username", "example"))
+        refresh = self.handler.instagram.url_refresher(("username", "example"))
         self.assertIsNone(await refresh("profile:2:old", "photo"))

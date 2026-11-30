@@ -84,7 +84,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(
             patch("igtgbot.cache.requests.get", side_effect=download_response)
         )
-        client = self.enterContext(patch("igtgbot.instagram.Client"))
+        client = self.enterContext(patch("igtgbot.instagram_client.Client"))
         self.client = client.return_value
         self.handler = self.enterContext(
             InstagramHandler(
@@ -128,17 +128,22 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         )
         self.now = 1000
         self.enterContext(patch("igtgbot.cache.time", side_effect=lambda: self.now))
-        self.enterContext(patch("igtgbot.instagram.time", side_effect=lambda: self.now))
+        self.enterContext(
+            patch("igtgbot.instagram_client.time", side_effect=lambda: self.now)
+        )
 
     async def test_repeated_lookups_use_cache(self):
         for lookup, method in [
-            (lambda: self.handler._media_info("code"), self.client.media_info),
-            (lambda: self.handler._story_info("123"), self.client.story_info),
+            (lambda: self.handler.instagram.media_info("code"), self.client.media_info),
+            (lambda: self.handler.instagram.story_info("123"), self.client.story_info),
             (
-                lambda: self.handler._user_info("example", False),
+                lambda: self.handler.instagram.user_info("example", False),
                 self.client.user_info_by_username,
             ),
-            (lambda: self.handler._user_info("123", True), self.client.user_info),
+            (
+                lambda: self.handler.instagram.user_info("123", True),
+                self.client.user_info,
+            ),
         ]:
             with self.subTest(method=method):
                 result = await lookup()
@@ -148,16 +153,16 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_metadata_expires_at_ttl(self):
         first, second = post(), post().model_copy(update={"caption_text": "new"})
         self.client.media_info.side_effect = [first, second]
-        self.assertEqual(await self.handler._media_info("code"), first)
+        self.assertEqual(await self.handler.instagram.media_info("code"), first)
         self.now += INSTAGRAM_CACHE_TTL - 1
-        self.assertEqual(await self.handler._media_info("code"), first)
+        self.assertEqual(await self.handler.instagram.media_info("code"), first)
         self.now += 1
-        self.assertEqual(await self.handler._media_info("code"), second)
+        self.assertEqual(await self.handler.instagram.media_info("code"), second)
         self.assertEqual(self.client.media_info.call_count, 2)
 
     async def test_concurrent_misses_fetch_only_once(self):
         results = await asyncio.gather(
-            *[self.handler._media_info("code") for _ in range(5)]
+            *[self.handler.instagram.media_info("code") for _ in range(5)]
         )
         self.client.media_info.assert_called_once()
         self.assertTrue(all(result == results[0] for result in results))
@@ -166,23 +171,23 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         failure = RuntimeError("Instagram unavailable")
         self.client.media_info.side_effect = [failure, post()]
         with self.assertRaises(RuntimeError) as raised:
-            await self.handler._media_info("code")
+            await self.handler.instagram.media_info("code")
         self.assertIs(raised.exception, failure)
-        await self.handler._media_info("code")
+        await self.handler.instagram.media_info("code")
         self.assertEqual(self.client.media_info.call_count, 2)
 
     async def test_metadata_keeps_earlier_entries(self):
         for code in ["a", "b", "a", "c", "b"]:
-            await self.handler._media_info(code)
+            await self.handler.instagram.media_info(code)
         self.assertEqual(
             [call.args[0] for call in self.client.media_pk_from_code.call_args_list],
             ["a", "b", "c"],
         )
 
     async def test_username_cache_is_case_insensitive_and_separate_from_ids(self):
-        await self.handler._user_info("Example", False)
-        await self.handler._user_info("example", False)
-        await self.handler._user_info("Example", True)
+        await self.handler.instagram.user_info("Example", False)
+        await self.handler.instagram.user_info("example", False)
+        await self.handler.instagram.user_info("Example", True)
         self.client.user_info_by_username.assert_called_once_with(
             "Example", use_cache=False
         )
@@ -198,8 +203,8 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 media_dir=self.media_dir,
             )
         )
-        await self.handler._media_info("code")
-        await other._media_info("code")
+        await self.handler.instagram.media_info("code")
+        await other.instagram.media_info("code")
         self.assertEqual(self.client.media_info.call_count, 2)
 
     async def test_single_photo_and_video_reuse_ids_with_current_captions(self):
@@ -427,7 +432,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         self.client.media_info.side_effect = fetch
-        first = asyncio.create_task(self.handler._media_info("code"))
+        first = asyncio.create_task(self.handler.instagram.media_info("code"))
         try:
             self.assertTrue(
                 await asyncio.wait_for(asyncio.to_thread(started.wait, 2), 3)
@@ -435,7 +440,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             first.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await first
-            second = asyncio.create_task(self.handler._media_info("code"))
+            second = asyncio.create_task(self.handler.instagram.media_info("code"))
             await asyncio.sleep(0)
         finally:
             release.set()
@@ -502,10 +507,10 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expiry_bypasses_instagrapis_own_caches(self):
         real_client = Client()
-        self.handler.client = real_client
+        self.handler.instagram.client = real_client
         cases = [
             (
-                lambda: self.handler._media_info("code"),
+                lambda: self.handler.instagram.media_info("code"),
                 "_medias_cache",
                 "1",
                 "_media_info_public",
@@ -513,7 +518,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 "like_count",
             ),
             (
-                lambda: self.handler._story_info("123"),
+                lambda: self.handler.instagram.story_info("123"),
                 "_stories_cache",
                 "123",
                 "story_info_v1",
@@ -521,7 +526,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 "media_type",
             ),
             (
-                lambda: self.handler._user_info("2", True),
+                lambda: self.handler.instagram.user_info("2", True),
                 "_users_cache",
                 "2",
                 "_user_info_public",
@@ -529,7 +534,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 "follower_count",
             ),
             (
-                lambda: self.handler._user_info("example", False),
+                lambda: self.handler.instagram.user_info("example", False),
                 "_usernames_cache",
                 "example",
                 "_user_info_by_username_public",

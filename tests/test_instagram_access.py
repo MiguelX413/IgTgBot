@@ -12,7 +12,7 @@ from igtgbot.instagram import InstagramHandler
 
 class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        client = self.enterContext(patch("igtgbot.instagram.Client"))
+        client = self.enterContext(patch("igtgbot.instagram_client.Client"))
         self.client = client.return_value
         self.handler = self.enterContext(
             InstagramHandler(
@@ -49,7 +49,7 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         self.client.media_info.side_effect = request
-        task = asyncio.create_task(self.handler._media_info("shortcode"))
+        task = asyncio.create_task(self.handler.instagram.media_info("shortcode"))
         try:
             await self.wait_started(started)
             self.assertNotEqual(worker_threads, [threading.get_ident()])
@@ -79,13 +79,13 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(finished.is_set())
             order.append("second")
 
-        first_task = asyncio.create_task(self.handler._call(first))
+        first_task = asyncio.create_task(self.handler.instagram.call(first))
         try:
             await self.wait_started(started)
             first_task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await first_task
-            second_task = asyncio.create_task(self.handler._call(second))
+            second_task = asyncio.create_task(self.handler.instagram.call(second))
             await asyncio.sleep(0)
             self.assertFalse(second_started.is_set())
         finally:
@@ -101,11 +101,11 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
             self.release.wait(3)
 
         self.client.user_info.return_value = "profile"
-        task = asyncio.create_task(self.handler._call(first))
+        task = asyncio.create_task(self.handler.instagram.call(first))
         try:
             await self.wait_started(started)
             queued = asyncio.create_task(
-                self.handler._call(lambda: self.client.user_info("123"))
+                self.handler.instagram.call(lambda: self.client.user_info("123"))
             )
             await asyncio.sleep(0)
             queued.cancel()
@@ -115,7 +115,7 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
             self.release.set()
             await asyncio.wait_for(task, 3)
         # A later request ensures the worker has moved past the cancelled one.
-        self.assertEqual(await self.handler._call(lambda: "ready"), "ready")
+        self.assertEqual(await self.handler.instagram.call(lambda: "ready"), "ready")
         self.client.user_info.assert_not_called()
 
     async def test_all_handlers_use_worker_and_propagate_errors(self):
@@ -159,7 +159,8 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
         self.client.user_info.side_effect = None
         self.client.user_info.return_value = "recovered"
         self.assertEqual(
-            await self.handler._call(lambda: self.client.user_info("123")), "recovered"
+            await self.handler.instagram.call(lambda: self.client.user_info("123")),
+            "recovered",
         )
 
     async def test_unauthorized_requests_do_not_reach_client(self):
@@ -183,8 +184,8 @@ class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_context_exit_stops_worker(self):
         with self.handler:
-            worker = await self.handler._call(threading.current_thread)
+            worker = await self.handler.instagram.call(threading.current_thread)
             self.assertTrue(worker.is_alive())
         self.assertFalse(worker.is_alive())
         with self.assertRaises(RuntimeError):
-            await self.handler._call(lambda: None)
+            await self.handler.instagram.call(lambda: None)

@@ -10,7 +10,7 @@ from igtgbot.instagram import InstagramHandler
 
 class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_whitelist_rejects_missing_disallowed_and_chat_senders(self):
-        with patch("igtgbot.instagram.Client"):
+        with patch("igtgbot.instagram_client.Client"):
             handler = self.enterContext(
                 InstagramHandler(None, {123}, cache_path=":memory:")
             )
@@ -27,7 +27,7 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
                             reply_text=AsyncMock(),
                         )
                         with patch.object(
-                            handler, "_call", new_callable=AsyncMock
+                            handler.instagram, "call", new_callable=AsyncMock
                         ) as call:
                             await getattr(handler, name)(
                                 SimpleNamespace(message=message),
@@ -39,17 +39,17 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
                         )
 
     async def test_authorized_and_unrestricted_senders_reach_lookup(self):
-        with patch("igtgbot.instagram.Client"):
+        with patch("igtgbot.instagram_client.Client"):
             handler = self.enterContext(
                 InstagramHandler(None, {123}, cache_path=":memory:")
             )
         for whitelist, sender in [({123}, 123), (None, None), (None, 456)]:
             handler.whitelist = whitelist
             for name, lookup in [
-                ("posts", "_media_info"),
-                ("story_item", "_story_info"),
-                ("profile", "_user_info"),
-                ("profile_id", "_user_info"),
+                ("posts", "media_info"),
+                ("story_item", "story_info"),
+                ("profile", "user_info"),
+                ("profile_id", "user_info"),
             ]:
                 with self.subTest(whitelist=whitelist, sender=sender, handler=name):
                     message = SimpleNamespace(
@@ -58,7 +58,9 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
                         reply_text=AsyncMock(),
                     )
                     with patch.object(
-                        handler, lookup, side_effect=RuntimeError("lookup reached")
+                        handler.instagram,
+                        lookup,
+                        side_effect=RuntimeError("lookup reached"),
                     ) as fetch:
                         with self.assertRaisesRegex(RuntimeError, "lookup reached"):
                             await getattr(handler, name)(
@@ -69,12 +71,14 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
                     message.reply_text.assert_not_awaited()
 
     async def test_inline_query_with_unidentified_sender_is_rejected(self):
-        with patch("igtgbot.instagram.Client"):
+        with patch("igtgbot.instagram_client.Client"):
             handler = self.enterContext(
                 InstagramHandler(None, {123}, cache_path=":memory:")
             )
         query = SimpleNamespace(query="code", from_user=None, answer=AsyncMock())
-        with patch.object(handler, "_media_info", new_callable=AsyncMock) as fetch:
+        with patch.object(
+            handler.instagram, "media_info", new_callable=AsyncMock
+        ) as fetch:
             await handler.inlinequery(SimpleNamespace(inline_query=query), None)
             fetch.assert_not_awaited()
         self.assertEqual(query.answer.await_args.args[0][0].title, "Unauthorized user")

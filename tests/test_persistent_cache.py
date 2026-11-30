@@ -57,10 +57,14 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(
             patch("igtgbot.cache.requests.get", side_effect=download_response)
         )
-        self.client = self.enterContext(patch("igtgbot.instagram.Client")).return_value
+        self.client = self.enterContext(
+            patch("igtgbot.instagram_client.Client")
+        ).return_value
         self.client.media_info.return_value = media()
         self.now = 1000
-        self.enterContext(patch("igtgbot.instagram.time", side_effect=lambda: self.now))
+        self.enterContext(
+            patch("igtgbot.instagram_client.time", side_effect=lambda: self.now)
+        )
         self.enterContext(patch("igtgbot.cache.time", side_effect=lambda: self.now))
 
     def handler(self, **kwargs):
@@ -78,14 +82,14 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_metadata_and_file_ids_survive_restart(self):
         handler = self.handler()
-        original = await handler._media_info("code")
+        original = await handler.instagram.media_info("code")
         items = [
             ("post:1", InputMediaPhoto(str(original.thumbnail_url), caption="old"))
         ]
         await handler._send_media(message(), items)
         handler.__exit__(None, None, None)
         restarted = self.handler()
-        cached = await restarted._media_info("code")
+        cached = await restarted.instagram.media_info("code")
         self.assertEqual(cached, original)
         self.client.media_info.assert_called_once()
         target = message()
@@ -94,7 +98,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_metadata_refresh_keeps_media_reuse_and_updates_caption(self):
         handler = self.handler(metadata_ttl=600)
-        await handler._media_info("code")
+        await handler.instagram.media_info("code")
         await handler._send_media(
             message(), [("post:1", InputMediaPhoto("https://example.com/old.jpg"))]
         )
@@ -106,7 +110,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                 "thumbnail_url": HttpUrl("https://example.com/refreshed.jpg"),
             }
         )
-        refreshed = await handler._media_info("code")
+        refreshed = await handler.instagram.media_info("code")
         target = message()
         await handler._send_media(
             target,
@@ -128,7 +132,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_metadata_is_used_only_on_temporary_failures(self):
         handler = self.handler()
-        original = await handler._media_info("code")
+        original = await handler.instagram.media_info("code")
         handler.__exit__(None, None, None)
         self.now += 601
         handler = self.handler()
@@ -139,33 +143,33 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         ]:
             self.client.media_info.side_effect = failure
             with self.assertLogs(level="WARNING"):
-                self.assertEqual(await handler._media_info("code"), original)
+                self.assertEqual(await handler.instagram.media_info("code"), original)
         for failure in [LoginRequired("login"), MediaNotFound("deleted")]:
             with self.subTest(failure=type(failure).__name__):
                 self.client.media_info.side_effect = failure
                 with self.assertRaises(type(failure)):
-                    await handler._media_info("code")
+                    await handler.instagram.media_info("code")
         self.client.media_info.side_effect = None
         self.client.media_info.return_value = original.model_copy(
             update={"like_count": 99}
         )
-        self.assertEqual((await handler._media_info("code")).like_count, 99)
+        self.assertEqual((await handler.instagram.media_info("code")).like_count, 99)
 
     async def test_first_temporary_failure_has_no_fallback(self):
         handler = self.handler()
         self.client.media_info.side_effect = ClientConnectionError("offline")
         with self.assertRaises(ClientConnectionError):
-            await handler._media_info("unknown")
+            await handler.instagram.media_info("unknown")
 
     async def test_zero_ttl_always_refreshes(self):
         handler = self.handler(metadata_ttl=0)
-        await handler._media_info("code")
-        await handler._media_info("code")
+        await handler.instagram.media_info("code")
+        await handler.instagram.media_info("code")
         self.assertEqual(self.client.media_info.call_count, 2)
 
     async def test_account_and_bot_namespaces_are_separate(self):
         first = self.handler()
-        await first._media_info("code")
+        await first.instagram.media_info("code")
         await first._send_media(
             message(), [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
         )
@@ -181,7 +185,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await other._file_id(("photo", "post:1")))
         # A different Instagram account must fetch its own metadata.
         self.client.login.return_value = True
-        with patch("igtgbot.instagram.login_user"):
+        with patch("igtgbot.instagram_client.login_user"):
             different_account = self.enterContext(
                 InstagramHandler(
                     "another-account",
@@ -191,17 +195,17 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                     bot_id="bot-1",
                 )
             )
-        await different_account._media_info("code")
+        await different_account.instagram.media_info("code")
         self.assertEqual(self.client.media_info.call_count, 2)
 
     async def test_unreadable_cached_model_is_refetched(self):
         handler = self.handler()
-        await handler._call(
-            lambda: handler._store.save_metadata(
+        await handler.instagram.call(
+            lambda: handler.instagram.store.save_metadata(
                 ("media", "code"), '{"old_schema": true}'
             )
         )
-        self.assertEqual(await handler._media_info("code"), media())
+        self.assertEqual(await handler.instagram.media_info("code"), media())
         self.client.media_info.assert_called_once()
 
     async def test_optional_local_files_are_reused_after_restart(self):
@@ -248,8 +252,8 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(target.reply_photo.await_args.kwargs["photo"], InputFile)
         self.assertEqual(list(self.media_dir.iterdir()), [])
         self.assertIsNone(
-            await handler._call(
-                lambda: handler._store.connection.execute(
+            await handler.instagram.call(
+                lambda: handler.instagram.store.connection.execute(
                     "SELECT path FROM media_files"
                 ).fetchone()
             )
@@ -266,7 +270,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                     for path in self.media_dir.iterdir():
                         path.unlink()
                 target = message()
-                with patch.object(handler._store, "local_media") as local:
+                with patch.object(handler.instagram.store, "local_media") as local:
                     await handler._send_media(target, items)
                     local.assert_not_called()
                 self.assertEqual(
@@ -289,7 +293,9 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
 
         target.reply_photo.side_effect = send
         with patch.object(
-            handler._store, "local_media", wraps=handler._store.local_media
+            handler.instagram.store,
+            "local_media",
+            wraps=handler.instagram.store.local_media,
         ) as local:
             await handler._send_media(target, items)
             local.assert_called_once()
@@ -304,7 +310,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                 target = message()
                 with (
                     patch.object(
-                        handler._store,
+                        handler.instagram.store,
                         "local_media",
                         return_value=self.media_dir / "missing.jpg",
                         side_effect=None if fail_read else OSError("disk full"),
@@ -335,16 +341,16 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retention_expiry_preserves_metadata_and_file_ids(self):
         handler = self.handler(media_retention=60)
-        await handler._media_info("code")
+        await handler.instagram.media_info("code")
         await handler._send_media(
             message(), [("post:1", InputMediaPhoto("https://example.com/photo.jpg"))]
         )
         self.assertEqual(len(list(self.media_dir.iterdir())), 1)
         self.now += 60
-        await handler._prune_media()
+        await handler.instagram._prune_media()
         self.assertEqual(list(self.media_dir.iterdir()), [])
         self.assertIsNotNone(await handler._file_id(("photo", "post:1")))
-        await handler._media_info("code")
+        await handler.instagram.media_info("code")
         self.client.media_info.assert_called_once()
 
     async def test_startup_prunes_expired_files_from_previous_run(self):
@@ -368,7 +374,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         )
         pruned = asyncio.Event()
         loop = asyncio.get_running_loop()
-        original = handler._store.prune_media
+        original = handler.instagram.store.prune_media
         expires_at = self.now + 1
 
         def prune():
@@ -376,18 +382,18 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
             if self.now >= expires_at:
                 loop.call_soon_threadsafe(pruned.set)
 
-        with patch.object(handler._store, "prune_media", side_effect=prune):
+        with patch.object(handler.instagram.store, "prune_media", side_effect=prune):
             try:
                 await handler.start_cleanup()
                 pruned.clear()
                 self.now += 1
                 await asyncio.wait_for(pruned.wait(), 3)
                 self.assertEqual(list(self.media_dir.iterdir()), [])
-                task = handler._cleanup_task
+                task = handler.instagram._cleanup_task
             finally:
                 await handler.stop_cleanup()
         self.assertTrue(task.done())
-        self.assertIsNone(handler._cleanup_task)
+        self.assertIsNone(handler.instagram._cleanup_task)
 
 
 class LocalMediaTests(unittest.TestCase):
