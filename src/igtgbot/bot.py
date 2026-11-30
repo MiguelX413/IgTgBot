@@ -101,7 +101,7 @@ def bot(config: BotConfig) -> None:
         media_dir=config.media_dir,
         bot_id=config.token.split(":", 1)[0],
     ) as instagram_handler:
-        error_handler = ErrorHandler(config.whitelist)
+        error_handler = ErrorHandler(config.whitelist, anonymous=config.ig_user is None)
         application = build_application(config, instagram_handler, error_handler)
         application.run_polling()
 

@@ -169,7 +169,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 media_dir=config.media_dir,
                 bot_id="123456",
             )
-            errors.assert_called_once_with({123})
+            errors.assert_called_once_with({123}, anonymous=False)
             build.assert_called_once_with(
                 config,
                 instagram.return_value.__enter__.return_value,

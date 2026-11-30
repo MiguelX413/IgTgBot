@@ -9,7 +9,7 @@ from telegram.ext import CallbackContext
 from igtgbot.exceptions import MediaUnavailable
 
 
-def error_message(error: BaseException) -> str:
+def error_message(error: BaseException, *, anonymous: bool = False) -> str:
     if isinstance(error, MediaUnavailable):
         return "Instagram media is unavailable right now. Please try again later."
     if isinstance(error, ig.StoryNotFound):
@@ -26,6 +26,11 @@ def error_message(error: BaseException) -> str:
     if isinstance(
         error, (ig.LoginRequired, ig.ClientLoginRequired, ig.ClientUnauthorizedError)
     ):
+        if anonymous:
+            return (
+                "The bot is running anonymously. Instagram may require login for "
+                "this request. Ask the bot owner to configure an Instagram account."
+            )
         return (
             "The Instagram session has expired. Ask the bot owner to restart and "
             "log in again."
@@ -78,8 +83,9 @@ def error_message(error: BaseException) -> str:
 class ErrorHandler:
     whitelist: set[int] | None
 
-    def __init__(self, whitelist: set[int] | None) -> None:
+    def __init__(self, whitelist: set[int] | None, *, anonymous: bool = False) -> None:
         self.whitelist = whitelist
+        self.anonymous = anonymous
 
     async def error_handler(self, update: object, context: CallbackContext) -> None:
         """Handles errors for the bot"""
@@ -87,7 +93,7 @@ class ErrorHandler:
             raise ValueError("Expected context.error to have value.")
 
         if isinstance(update, Update):
-            message = error_message(context.error)
+            message = error_message(context.error, anonymous=self.anonymous)
 
             if (update.message is not None) and (
                 (self.whitelist is None)

@@ -88,3 +88,24 @@ class HelpAndErrorTests(unittest.IsolatedAsyncioTestCase):
 
     def test_unexpected_errors_have_generic_reply(self):
         self.assertNotIn("secret", error_message(ValueError("secret")))
+
+    async def test_anonymous_login_errors_explain_login_requirement(self):
+        for error_type in [
+            ig.LoginRequired,
+            ig.ClientLoginRequired,
+            ig.ClientUnauthorizedError,
+        ]:
+            with self.subTest(error_type=error_type):
+                query = create_autospec(InlineQuery, instance=True)
+                query.from_user = User(123, "Example", False)
+                error = error_type("private-details")
+                with self.assertRaises(error_type):
+                    await ErrorHandler({123}, anonymous=True).error_handler(
+                        Update(1, inline_query=query), SimpleNamespace(error=error)
+                    )
+                result = query.answer.await_args.args[0][0]
+                text = result.input_message_content.message_text
+                self.assertIn("running anonymously", text)
+                self.assertIn("may require login", text)
+                self.assertNotIn("expired", text)
+                self.assertNotIn("private-details", text)
