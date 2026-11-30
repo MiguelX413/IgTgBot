@@ -312,3 +312,25 @@ class InstagramRateLimitTests(unittest.IsolatedAsyncioTestCase):
                     release.set()
                     await application.stop()
         self.assertEqual(self.starts, [0, 2])
+
+    async def test_lookup_logs_duration_cache_hits_and_failure_without_raw_details(
+        self,
+    ):
+        self.client.media_info.side_effect = self.lookup
+        with self.assertLogs("igtgbot.instagram", level="DEBUG") as logs:
+            await self.handler._media_info("private-shortcode")
+            await self.handler._media_info("private-shortcode")
+            self.client.media_info.side_effect = requests.ConnectionError("secret-url")
+            with self.assertRaises(requests.ConnectionError):
+                await self.handler._url_refresher(("media", "private-shortcode"))(
+                    "post:1", "photo"
+                )
+        output = "\n".join(logs.output)
+        self.assertIn("Instagram lookup completed: kind=media", output)
+        self.assertIn("duration=", output)
+        self.assertIn("Metadata cache hit: kind=media", output)
+        self.assertIn("Instagram lookup waiting", output)
+        self.assertIn("refresh=True", output)
+        self.assertIn("error=ConnectionError", output)
+        self.assertNotIn("private-shortcode", output)
+        self.assertNotIn("secret-url", output)

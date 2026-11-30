@@ -52,6 +52,8 @@ from igtgbot.login import login_user
 MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
 INSTAGRAM_CACHE_TTL = 600
 
+logger = logging.getLogger(__name__)
+
 
 def _invalid_file_id(error: BadRequest) -> bool:
     return any(
@@ -144,7 +146,9 @@ class InstagramHandler:
             self._executor, operation
         )
 
-    async def _lookup[T](self, operation: Callable[[], T]) -> T:
+    async def _lookup[T](
+        self, operation: Callable[[], T], *, kind: str, refresh: bool = False
+    ) -> T:
         # Callers hold _lookup_lock. Read timing on the worker so a cancelled
         # caller's running lookup finishes before we calculate the next delay.
         remaining = await self._call(
@@ -155,11 +159,31 @@ class InstagramHandler:
             )
         )
         if remaining > 0:
+            logger.debug("Instagram lookup waiting %.2fs: kind=%s", remaining, kind)
             await sleep(remaining)
 
         def request() -> T:
-            self._last_lookup = monotonic()
-            return operation()
+            started = monotonic()
+            self._last_lookup = started
+            try:
+                result = operation()
+            except Exception as error:
+                logger.warning(
+                    "Instagram lookup failed: kind=%s refresh=%s "
+                    "duration=%.2fs error=%s",
+                    kind,
+                    refresh,
+                    monotonic() - started,
+                    type(error).__name__,
+                )
+                raise
+            logger.info(
+                "Instagram lookup completed: kind=%s refresh=%s duration=%.2fs",
+                kind,
+                refresh,
+                monotonic() - started,
+            )
+            return result
 
         return await self._call(request)
 
@@ -174,7 +198,10 @@ class InstagramHandler:
                 except ValueError:
                     self._store.delete_metadata(key)
                 else:
-                    return cached, time() - entry[0] < self._metadata_ttl
+                    fresh = time() - entry[0] < self._metadata_ttl
+                    if fresh:
+                        logger.debug("Metadata cache hit: kind=%s", key[0])
+                    return cached, fresh
             return None, False
 
         cached, fresh = await self._call(read)
@@ -192,7 +219,8 @@ class InstagramHandler:
                 return result
 
             try:
-                result = await self._lookup(request)
+                logger.debug("Metadata cache miss or expired: kind=%s", key[0])
+                result = await self._lookup(request, kind=key[0])
             except (
                 ClientError,
                 requests.ConnectionError,
@@ -303,13 +331,19 @@ class InstagramHandler:
             if urls is None:
                 urls = {}
                 async with self._lookup_lock:
-                    urls = await self._lookup(fetch)
-            return urls.get((media_type, asset))
+                    urls = await self._lookup(fetch, kind=key[0], refresh=True)
+            url = urls.get((media_type, asset))
+            if not url:
+                logger.warning("CDN refresh has no matching media URL: kind=%s", key[0])
+            return url
 
         return refresh
 
     async def _file_id(self, key: tuple[str, str]) -> str | None:
-        return await self._call(lambda: self._store.file_id(key))
+        file_id = await self._call(lambda: self._store.file_id(key))
+        if file_id is not None:
+            logger.debug("Telegram file ID cache hit: kind=%s", key[0])
+        return file_id
 
     async def _prepare_media(
         self,
@@ -403,6 +437,7 @@ class InstagramHandler:
         except BadRequest as error:
             if not cached_keys or not _invalid_file_id(error):
                 raise
+            logger.warning("Telegram rejected cached file IDs; retrying upload")
             for key in cached_keys:
                 await self._call(partial(self._store.delete_file_id, key))
             media, _ = await self._prepare_media(
@@ -565,6 +600,9 @@ class InstagramHandler:
         except BadRequest as error:
             if not fallbacks or not _invalid_file_id(error):
                 raise
+            logger.warning(
+                "Telegram rejected cached inline file IDs; retrying with URLs"
+            )
             for key in cached_keys:
                 await self._call(partial(self._store.delete_file_id, key))
             for index, result in fallbacks.items():

@@ -49,6 +49,8 @@ Commands upload downloaded media and reuse Telegram file IDs on repeat sends. Re
 
 Legacy `CACHE_MEDIA = True` preserves indefinite retention unless `MEDIA_RETENTION` is explicitly set. Remove the database to clear metadata and file IDs.
 
+Lookup durations and failures are logged by default. Use `--debug` for cache hits and rate-limit waits, and `--log-file` to save logs to `IgTgBot.log`.
+
 ## Development
 
 ```sh

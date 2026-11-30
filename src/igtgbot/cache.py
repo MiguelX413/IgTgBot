@@ -159,6 +159,9 @@ class Cache:
             if Path(row[0]).is_file() and (
                 self.retention is None or time() - row[1] < self.retention
             ):
+                logging.getLogger(__name__).debug(
+                    "Local media cache hit: kind=%s", key[0]
+                )
                 return Path(row[0])
             self.delete_media(key)
         if not url:
