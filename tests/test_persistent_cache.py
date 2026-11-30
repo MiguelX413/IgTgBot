@@ -274,7 +274,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                     for path in self.media_dir.iterdir():
                         path.unlink()
                 target = message()
-                with patch.object(handler.instagram.store, "local_media") as local:
+                with patch.object(handler.instagram.store, "cached_media") as local:
                     await handler._send_media(target, items)
                     local.assert_not_called()
                 self.assertEqual(
@@ -298,8 +298,8 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
         target.reply_photo.side_effect = send
         with patch.object(
             handler.instagram.store,
-            "local_media",
-            wraps=handler.instagram.store.local_media,
+            "cached_media",
+            wraps=handler.instagram.store.cached_media,
         ) as local:
             await handler._send_media(target, items)
             local.assert_called_once()
@@ -315,7 +315,7 @@ class PersistentCacheTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch.object(
                         handler.instagram.store,
-                        "local_media",
+                        "cached_media",
                         return_value=self.media_dir / "missing.jpg",
                         side_effect=None if fail_read else OSError("disk full"),
                     ),

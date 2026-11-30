@@ -3,7 +3,7 @@ import logging
 import sqlite3
 from asyncio import sleep
 from collections.abc import Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from time import monotonic, time
 from types import TracebackType
@@ -20,6 +20,7 @@ from instagrapi.exceptions import (
     RateLimitError,
 )
 from instagrapi.types import Story, User
+from telegram import InputFile
 
 from igtgbot.cache import Cache
 from igtgbot.instagram_models import Client, Media
@@ -62,6 +63,10 @@ class InstagramClient:
         self._metadata_ttl = metadata_ttl
         self._cleanup_task: asyncio.Task[None] | None = None
         self._closed = False
+        self._downloads: dict[tuple[str, str], Future[InputFile]] = {}
+        self._media_executor = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="media"
+        )
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="instagram"
         )
@@ -77,6 +82,7 @@ class InstagramClient:
     ) -> None:
         if not self._closed:
             self._closed = True
+            self._media_executor.shutdown(wait=True, cancel_futures=True)
             self._executor.shutdown(wait=True, cancel_futures=True)
             self.store.close()
 
@@ -111,6 +117,49 @@ class InstagramClient:
         return await asyncio.get_running_loop().run_in_executor(
             self._executor, operation
         )
+
+    async def media_file(self, key: tuple[str, str], url: str) -> InputFile:
+        future = self._downloads.get(key)
+        if future is None:
+
+            def prepare() -> InputFile:
+                def pin() -> Path | None:
+                    self.store.active_media.add(key)
+                    return self.store.cached_media(key)
+
+                def finish() -> None:
+                    try:
+                        if self.store.retention == 0:
+                            self.store.delete_media(key)
+                    except OSError:
+                        logger.warning("Could not remove temporary media file")
+                    finally:
+                        self.store.active_media.discard(key)
+
+                try:
+                    path = self._executor.submit(pin).result()
+                    if path is None:
+                        path = self.store.download_media(key, url)
+                        self._executor.submit(self.store.save_media, key, path).result()
+                    return InputFile(path.read_bytes(), filename=path.name, attach=True)
+                finally:
+                    self._executor.submit(finish).result()
+
+            future = self._media_executor.submit(prepare)
+            self._downloads[key] = future
+            loop = asyncio.get_running_loop()
+
+            def forget(done: Future[InputFile]) -> None:
+                loop.call_soon_threadsafe(self._downloads.pop, key, None)
+
+            future.add_done_callback(forget)
+        # Cancellation must not release the file while the worker still uses it.
+        wrapped = asyncio.wrap_future(future)
+        # Observe background failures even if every caller cancels its wait.
+        wrapped.add_done_callback(
+            lambda done: None if done.cancelled() else done.exception()
+        )
+        return await asyncio.shield(wrapped)
 
     async def _lookup[T](
         self, operation: Callable[[], T], *, kind: str, refresh: bool = False

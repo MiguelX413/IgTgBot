@@ -24,6 +24,7 @@ class Cache:
         self.media_dir = Path(media_dir)
         self.retention = retention
         self._connection: sqlite3.Connection | None = None
+        self.active_media: set[tuple[str, str]] = set()
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -144,12 +145,14 @@ class Cache:
             (self.account, self.retention, time() - self.retention),
         ).fetchall()
         for kind, asset in rows:
+            if (kind, asset) in self.active_media:
+                continue
             try:
                 self.delete_media((kind, asset))
             except OSError:
                 logging.warning("Could not remove an expired media file")
 
-    def local_media(self, key: tuple[str, str], url: str) -> Path:
+    def cached_media(self, key: tuple[str, str]) -> Path | None:
         row = self.connection.execute(
             "SELECT path, saved_at FROM media_files "
             "WHERE account=? AND kind=? AND asset=?",
@@ -164,6 +167,23 @@ class Cache:
                 )
                 return Path(row[0])
             self.delete_media(key)
+        return None
+
+    def save_media(self, key: tuple[str, str], path: Path) -> None:
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO media_files VALUES (?, ?, ?, ?, ?)",
+                (self.account, *key, str(path), time()),
+            )
+
+    def local_media(self, key: tuple[str, str], url: str) -> Path:
+        path = self.cached_media(key)
+        if path is None:
+            path = self.download_media(key, url)
+            self.save_media(key, path)
+        return path
+
+    def download_media(self, key: tuple[str, str], url: str) -> Path:
         if not url:
             raise ValueError("Instagram did not provide a media URL")
         self.media_dir.mkdir(parents=True, exist_ok=True)
@@ -196,11 +216,6 @@ class Cache:
             if temporary.stat().st_size == 0:
                 raise ValueError("Instagram returned an empty media file")
             temporary.replace(destination)
-            with self.connection:
-                self.connection.execute(
-                    "INSERT OR REPLACE INTO media_files VALUES (?, ?, ?, ?, ?)",
-                    (self.account, *key, str(destination), time()),
-                )
             return destination
         finally:
             if temporary is not None:

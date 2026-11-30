@@ -109,29 +109,16 @@ class InstagramHandler:
             if file_id is None:
                 url = str(item.media) if item.media else ""
 
-                def prepare_file() -> InputFile:
-                    try:
-                        path = self.instagram.store.local_media(key, url)
-                        return InputFile(
-                            path.read_bytes(), filename=path.name, attach=True
-                        )
-                    finally:
-                        if self.instagram.store.retention == 0:
-                            try:
-                                self.instagram.store.delete_media(key)
-                            except OSError:
-                                logging.warning("Could not remove temporary media file")
-
                 try:
                     try:
-                        source = await self.instagram.call(prepare_file)
+                        source = await self.instagram.media_file(key, url)
                     except requests.RequestException, ValueError:
                         if refresh is None:
                             raise
                         url = await refresh(asset, item.type) or ""
                         if not url:
                             raise MediaUnavailable() from None
-                        source = await self.instagram.call(prepare_file)
+                        source = await self.instagram.media_file(key, url)
                 except OSError, requests.RequestException, ValueError:
                     if not url:
                         raise MediaUnavailable() from None
