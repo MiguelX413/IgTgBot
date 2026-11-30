@@ -19,7 +19,7 @@ The token is read from `TG_TOKEN` or `TOKEN` in the environment, then the option
 
 Set `IG_USER` to your Instagram username and `WHITELIST` to a set of Telegram user IDs, such as `{123456789, 987654321}`. `--user` and repeated `--uid` arguments override these settings. Set `IG_USER = None` to skip login or `WHITELIST = None` to allow everyone; an empty whitelist allows nobody. Missing settings require the corresponding CLI options.
 
-Instagram login prompts for credentials and saves a session in `session.json`. The `--no-login` and `--no-whitelist` flags override the file to skip login or allow everyone.
+Instagram reuses a valid `session.json` without prompting. Missing or expired sessions prompt for a password (hidden) and an optional auth code. The session file is updated only after successful validation or login. The `--no-login` and `--no-whitelist` flags override the file to skip login or allow everyone.
 
 Rich logging and expanded hashtag matching are optional. Install individual extras with `--extra rich` or `--extra regex`, or omit `--all-extras` for the base dependencies. Add `--no-dev` for deployment without development tools.
 
