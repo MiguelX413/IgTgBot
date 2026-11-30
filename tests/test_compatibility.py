@@ -150,7 +150,6 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
 
             def check_contexts():
                 instagram.return_value.__exit__.assert_not_called()
-                errors.return_value.__exit__.assert_not_called()
 
             build.return_value.run_polling.side_effect = check_contexts
             bot(config)
@@ -167,11 +166,10 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
             build.assert_called_once_with(
                 config,
                 instagram.return_value.__enter__.return_value,
-                errors.return_value.__enter__.return_value,
+                errors.return_value,
             )
             build.return_value.run_polling.assert_called_once_with()
             instagram.return_value.__exit__.assert_called_once()
-            errors.return_value.__exit__.assert_called_once()
 
     async def test_application_hooks_manage_cleanup_and_command_menu(self):
         config = BotConfig("123456:test-token", "example", {123})

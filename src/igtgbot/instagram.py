@@ -369,7 +369,8 @@ class InstagramHandler:
 
         # Check if the Telegram user is authorized to use this function
         if (self.whitelist is not None) and (
-            update.inline_query.from_user.id not in self.whitelist
+            update.inline_query.from_user is None
+            or update.inline_query.from_user.id not in self.whitelist
         ):
             await update.inline_query.answer(
                 [
@@ -451,8 +452,9 @@ class InstagramHandler:
             raise ValueError("Expected update.message to not be None.")
 
         if (self.whitelist is not None) and (
-            (update.message.from_user is not None)
-            and (update.message.from_user.id not in self.whitelist)
+            update.message.from_user is None
+            or update.message.from_user.id not in self.whitelist
+            or getattr(update.message, "sender_chat", None) is not None
         ):
             await update.message.reply_text("Unauthorized user", do_quote=True)
             return
@@ -464,11 +466,6 @@ class InstagramHandler:
             return
 
         shortcode: str = context.args[0]
-        is_ig_post: bool = True
-
-        if not is_ig_post:
-            await update.message.reply_text("Not an Instagram post", do_quote=True)
-            return
         media = await self._media_info(shortcode)
         logging.info(str(media.__dict__))
 
@@ -540,10 +537,10 @@ class InstagramHandler:
         if update.message is None:
             raise ValueError("Expected update.message to not be None.")
 
-        if (
-            (self.whitelist is not None)
-            and (update.message.from_user is not None)
-            and (update.message.from_user.id not in self.whitelist)
+        if (self.whitelist is not None) and (
+            update.message.from_user is None
+            or update.message.from_user.id not in self.whitelist
+            or getattr(update.message, "sender_chat", None) is not None
         ):
             await update.message.reply_text("Unauthorized user", do_quote=True)
             return
@@ -560,12 +557,6 @@ class InstagramHandler:
             await update.message.reply_text("Invalid storyitem ID.", do_quote=True)
             return
 
-        is_ig_story_item: bool = True
-        if not is_ig_story_item:
-            await update.message.reply_text(
-                "Not an Instagram story item", do_quote=True
-            )
-            return
         story_item = await self._story_info(str(media_id))
         logging.info(str(story_item.__dict__))
 
@@ -601,10 +592,10 @@ class InstagramHandler:
         if update.message is None:
             raise ValueError("Expected update.message to not be None.")
 
-        if (
-            (self.whitelist is not None)
-            and (update.message.from_user is not None)
-            and (update.message.from_user.id not in self.whitelist)
+        if (self.whitelist is not None) and (
+            update.message.from_user is None
+            or update.message.from_user.id not in self.whitelist
+            or getattr(update.message, "sender_chat", None) is not None
         ):
             await update.message.reply_text("Unauthorized user", do_quote=True)
             return
@@ -614,10 +605,6 @@ class InstagramHandler:
             )
             return
         id_or_username = context.args[0]
-        is_ig_profile: bool = True
-        if not is_ig_profile:
-            await update.message.reply_text("Not an Instagram profile", do_quote=True)
-            return
         user = await self._user_info(id_or_username, is_id)
         logging.info(str(user.__dict__))
 

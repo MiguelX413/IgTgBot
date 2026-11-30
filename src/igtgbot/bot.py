@@ -66,18 +66,16 @@ def build_application(
 
 
 def bot(config: BotConfig) -> None:
-    with (
-        InstagramHandler(
-            config.ig_user,
-            config.whitelist,
-            cache_path=config.cache_path,
-            metadata_ttl=config.metadata_ttl,
-            media_retention=config.media_retention,
-            media_dir=config.media_dir,
-            bot_id=config.token.split(":", 1)[0],
-        ) as instagram_handler,
-        ErrorHandler(config.whitelist) as error_handler,
-    ):
+    with InstagramHandler(
+        config.ig_user,
+        config.whitelist,
+        cache_path=config.cache_path,
+        metadata_ttl=config.metadata_ttl,
+        media_retention=config.media_retention,
+        media_dir=config.media_dir,
+        bot_id=config.token.split(":", 1)[0],
+    ) as instagram_handler:
+        error_handler = ErrorHandler(config.whitelist)
         application = build_application(config, instagram_handler, error_handler)
         application.run_polling()
 

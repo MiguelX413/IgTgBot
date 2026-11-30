@@ -56,6 +56,7 @@ class CarouselTests(unittest.IsolatedAsyncioTestCase):
         )
         message = create_autospec(Message, instance=True)
         message.from_user = SimpleNamespace(id=123)
+        message.sender_chat = None
         sent = []
         replies = []
         batches = []

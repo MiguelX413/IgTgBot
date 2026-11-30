@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from types import TracebackType
 from uuid import uuid4
 
 from telegram import InlineQueryResultArticle, InputTextMessageContent, Update
@@ -11,20 +10,6 @@ class ErrorHandler:
 
     def __init__(self, whitelist: set[int] | None) -> None:
         self.whitelist = whitelist
-
-    def __enter__(self):
-        return self
-
-    def close(self) -> None:
-        return
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        return self.close()
 
     async def error_handler(self, update: object, context: CallbackContext) -> None:
         """Handles errors for the bot"""
@@ -41,13 +26,17 @@ class ErrorHandler:
                 or (
                     (update.message.from_user is not None)
                     and (update.message.from_user.id in self.whitelist)
+                    and update.message.sender_chat is None
                 )
             ):
                 await update.message.reply_text(exception_sting, do_quote=True)
 
             if (update.inline_query is not None) and (
                 (self.whitelist is None)
-                or (update.inline_query.from_user.id in self.whitelist)
+                or (
+                    update.inline_query.from_user is not None
+                    and update.inline_query.from_user.id in self.whitelist
+                )
             ):
                 await update.inline_query.answer(
                     [
