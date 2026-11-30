@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
+import asyncio
 import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
 from uuid import uuid4
 
 from instagrapi import Client
+from instagrapi.types import Media
 from telegram import (
     InlineQueryResult,
     InlineQueryResultArticle,
@@ -45,6 +49,9 @@ class InstagramHandler:
             login_user(self.client, ig_user)
 
         self.client.delay_range = [1, 3] if delay_range is None else delay_range
+        self._executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="instagram"
+        )
 
     def __enter__(self):
         return self
@@ -55,8 +62,19 @@ class InstagramHandler:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Legacy code"""
-        return
+        self._executor.shutdown(wait=True, cancel_futures=True)
+
+    async def _call[T](self, operation: Callable[[], T]) -> T:
+        # A cancelled await cannot stop a running request. One worker keeps the
+        # client serialized until that request actually finishes.
+        return await asyncio.get_running_loop().run_in_executor(
+            self._executor, operation
+        )
+
+    async def _media_info(self, shortcode: str) -> Media:
+        return await self._call(
+            lambda: self.client.media_info(self.client.media_pk_from_code(shortcode))
+        )
 
     async def inlinequery(self, update: Update, context: CallbackContext) -> None:
         """Produces results for Inline Queries"""
@@ -88,7 +106,7 @@ class InstagramHandler:
             return
 
         shortcode: str = update.inline_query.query
-        media = self.client.media_info(self.client.media_pk_from_code(shortcode))
+        media = await self._media_info(shortcode)
         logging.info(str(media.__dict__))
         results: list[InlineQueryResult] = []
 
@@ -199,7 +217,7 @@ class InstagramHandler:
         if not is_ig_post:
             await update.message.reply_text("Not an Instagram post", do_quote=True)
             return
-        media = self.client.media_info(self.client.media_pk_from_code(shortcode))
+        media = await self._media_info(shortcode)
         logging.info(str(media.__dict__))
 
         post_captions = MediaCaptions(media)
@@ -304,7 +322,7 @@ class InstagramHandler:
                 "Not an Instagram story item", do_quote=True
             )
             return
-        story_item = self.client.story_info(str(media_id))
+        story_item = await self._call(lambda: self.client.story_info(str(media_id)))
         logging.info(str(story_item.__dict__))
 
         story_item_captions = StoryCaptions(story_item)
@@ -356,10 +374,12 @@ class InstagramHandler:
         if not is_ig_profile:
             await update.message.reply_text("Not an Instagram profile", do_quote=True)
             return
-        user = (
-            self.client.user_info(id_or_username)
-            if is_id
-            else self.client.user_info_by_username(id_or_username)
+        user = await self._call(
+            lambda: (
+                self.client.user_info(id_or_username)
+                if is_id
+                else self.client.user_info_by_username(id_or_username)
+            )
         )
         logging.info(str(user.__dict__))
 

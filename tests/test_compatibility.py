@@ -52,7 +52,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 )
                 with patch("igtgbot.instagram.Client") as client:
                     client.return_value.media_info.return_value = media
-                    handler = InstagramHandler(None, None)
+                    handler = self.enterContext(InstagramHandler(None, None))
                 query = SimpleNamespace(query="shortcode", answer=AsyncMock())
                 await handler.inlinequery(SimpleNamespace(inline_query=query), None)
                 results = query.answer.await_args.args[0]
