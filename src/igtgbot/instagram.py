@@ -3,6 +3,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from types import TracebackType
 from uuid import uuid4
 
@@ -13,15 +14,13 @@ from telegram import (
     InlineQueryResultArticle,
     InlineQueryResultPhoto,
     InlineQueryResultVideo,
-    InputMediaAudio,
-    InputMediaDocument,
     InputMediaPhoto,
     InputMediaVideo,
     InputTextMessageContent,
     Message,
     Update,
 )
-from telegram.constants import MessageLimit
+from telegram.constants import MediaGroupLimit, MessageLimit
 from telegram.ext import CallbackContext
 
 from igtgbot.captions import MediaCaptions, StoryCaptions, UserCaptions
@@ -224,9 +223,9 @@ class InstagramHandler:
         long = post_captions.long_caption()
 
         if media.media_type == 8:  # Album
-            media_group: list[
-                InputMediaAudio | InputMediaDocument | InputMediaPhoto | InputMediaVideo
-            ] = []
+            if not media.resources:
+                raise ValueError("Instagram carousel has no media items.")
+            media_group: list[InputMediaPhoto | InputMediaVideo] = []
             for counter, node in enumerate(media.resources):
                 short = post_captions.short_caption(counter)
                 if node.video_url is not None:
@@ -247,12 +246,30 @@ class InstagramHandler:
                     )
             for input_medium in media_group:
                 logging.info(input_medium)
-            media_reply: Message | None = (
-                await update.message.reply_media_group(
-                    media=media_group,
-                    do_quote=True,
-                )
-            )[-1]
+            media_reply: Message | None = None
+            for batch in batched(media_group, MediaGroupLimit.MAX_MEDIA_LENGTH):
+                if len(batch) == 1:
+                    item = batch[0]
+                    if isinstance(item, InputMediaVideo):
+                        media_reply = await update.message.reply_video(
+                            video=item.media,
+                            caption=item.caption,
+                            caption_entities=item.caption_entities,
+                            do_quote=True,
+                        )
+                    else:
+                        media_reply = await update.message.reply_photo(
+                            photo=item.media,
+                            caption=item.caption,
+                            caption_entities=item.caption_entities,
+                            do_quote=True,
+                        )
+                else:
+                    media_reply = (
+                        await update.message.reply_media_group(
+                            media=batch, do_quote=True
+                        )
+                    )[-1]
 
         else:
             short = shorten_formatted_text(long)
