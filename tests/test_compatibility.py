@@ -8,9 +8,9 @@ from pydantic import HttpUrl
 from telegram import Message
 from telegram.constants import MessageEntityType
 
-from bot import start
-from formatted_text import FormattedText
-from instagram import InstagramHandler
+from igtgbot.bot import start
+from igtgbot.formatted_text import FormattedText
+from igtgbot.instagram import InstagramHandler
 
 
 class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
@@ -46,7 +46,7 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                     if media_type == 8
                     else [],
                 )
-                with patch("instagram.Client") as client:
+                with patch("igtgbot.instagram.Client") as client:
                     client.return_value.media_info.return_value = media
                     handler = InstagramHandler(None, None)
                 query = SimpleNamespace(query="shortcode", answer=AsyncMock())

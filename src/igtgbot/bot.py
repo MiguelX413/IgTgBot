@@ -10,8 +10,8 @@ from telegram.ext import (
     InlineQueryHandler,
 )
 
-from error_handler import ErrorHandler
-from instagram import InstagramHandler
+from igtgbot.error_handler import ErrorHandler
+from igtgbot.instagram import InstagramHandler
 
 
 async def start(update: Update, context: CallbackContext) -> None:

@@ -20,9 +20,9 @@ from telegram import (
 from telegram.constants import MessageLimit
 from telegram.ext import CallbackContext
 
-from captions import MediaCaptions, StoryCaptions, UserCaptions
-from formatted_text import shorten_formatted_text
-from login import login_user
+from igtgbot.captions import MediaCaptions, StoryCaptions, UserCaptions
+from igtgbot.formatted_text import shorten_formatted_text
+from igtgbot.login import login_user
 
 MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
 

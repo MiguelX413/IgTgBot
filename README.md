@@ -7,9 +7,11 @@ Posts Instagram media to Telegram. Requires Python 3.14 and [uv](https://docs.as
 ```sh
 uv python install
 uv sync --locked --all-extras
-uv run python bot.py --help
-uv run python bot.py YOUR_TELEGRAM_TOKEN --uid YOUR_TELEGRAM_USER_ID --user YOUR_INSTAGRAM_USERNAME
+uv run igtgbot --help
+uv run igtgbot YOUR_TELEGRAM_TOKEN --uid YOUR_TELEGRAM_USER_ID --user YOUR_INSTAGRAM_USERNAME
 ```
+
+You can also run `uv run python -m igtgbot`. Run from the repository root to use its `session.json` and log file; installed copies use the directory you launch them from.
 
 Set `TG_TOKEN` instead of supplying the token argument if preferred. Instagram login prompts for credentials and saves a session in `session.json`. Use `--no-login` to skip Instagram login, or `--no-whitelist` to allow all Telegram users.
 
@@ -28,5 +30,7 @@ uv run python -m unittest discover -s tests
 ```
 
 Use `uv run ruff format .` to apply formatting. To refresh dependencies within the declared ranges, run `uv lock --upgrade`, sync again, and run the checks above.
+
+Application code lives in `src/igtgbot/`, with tests in `tests/`. Build a wheel and source distribution with `uv build`.
 
 To-do: highlight items, caching, and further documentation.

@@ -3,9 +3,9 @@
 from instagrapi.types import Media, Story, User
 from telegram.constants import MessageEntityType
 
-from caption_functions import caption_hashtags, caption_mentions
-from formatted_text import FormattedText, shorten_formatted_text
-from structures import find_occurrences, utf16len
+from igtgbot.caption_functions import caption_hashtags, caption_mentions
+from igtgbot.formatted_text import FormattedText, shorten_formatted_text
+from igtgbot.structures import find_occurrences, utf16len
 
 emojis: dict[str, str] = {
     "person": "👤",

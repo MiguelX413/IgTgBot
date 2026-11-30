@@ -6,8 +6,8 @@ from typing import overload
 from telegram import MessageEntity, User
 from telegram.constants import MessageLimit
 
-from exceptions import InvalidMessageEntity
-from structures import utf16len
+from igtgbot.exceptions import InvalidMessageEntity
+from igtgbot.structures import utf16len
 
 MAX_CAPTION_LENGTH = MessageLimit.CAPTION_LENGTH
 
