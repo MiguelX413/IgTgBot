@@ -168,9 +168,8 @@ class Cache:
             raise ValueError("Instagram did not provide a media URL")
         self.media_dir.mkdir(parents=True, exist_ok=True)
         name = hashlib.sha256(json.dumps((self.account, *key)).encode()).hexdigest()
-        destination = (
-            self.media_dir / f"{name}.{'mp4' if key[0] == 'video' else 'jpg'}"
-        ).resolve()
+        extension = {"video": "mp4", "audio": "m4a"}.get(key[0], "jpg")
+        destination = (self.media_dir / f"{name}.{extension}").resolve()
         temporary: Path | None = None
         try:
             with (
@@ -185,7 +184,7 @@ class Cache:
                     .strip()
                     .lower()
                 )
-                expected = "video/" if key[0] == "video" else "image/"
+                expected = {"video": "video/", "audio": "audio/"}.get(key[0], "image/")
                 if (
                     content_type
                     and content_type != "application/octet-stream"

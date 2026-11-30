@@ -5,13 +5,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, create_autospec, patch
 
-from instagrapi.types import Media, Resource, UserShort
+from instagrapi.types import Resource, UserShort
 from media_fixtures import download_response, source
 from telegram import InputMediaPhoto, InputMediaVideo, Message
 from telegram.constants import MediaGroupLimit
 
 from igtgbot.captions import MediaCaptions
 from igtgbot.instagram import InstagramHandler
+from igtgbot.instagram_models import Media
 
 
 class CarouselTests(unittest.IsolatedAsyncioTestCase):

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, create_autospec, patch
 
-from instagrapi.types import Media, Resource, UserShort
+from instagrapi.types import Resource, UserShort
 from pydantic import HttpUrl
 from telegram import Message
 from telegram.constants import MessageEntityType
@@ -15,6 +15,7 @@ from igtgbot.config import BotConfig
 from igtgbot.error_handler import ErrorHandler
 from igtgbot.formatted_text import FormattedText
 from igtgbot.instagram import InstagramHandler
+from igtgbot.instagram_models import Media
 
 
 class CompatibilityTests(unittest.IsolatedAsyncioTestCase):

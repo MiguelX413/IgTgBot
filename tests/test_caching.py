@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from instagrapi import Client
-from instagrapi.types import Media, Resource, Story, User, UserShort
+from instagrapi.types import Resource, Story, User, UserShort
 from media_fixtures import download_response, source
 from telegram import (
     InlineQueryResultCachedPhoto,
@@ -20,6 +20,7 @@ from telegram import (
 from telegram.error import BadRequest, TimedOut
 
 from igtgbot.instagram import INSTAGRAM_CACHE_TTL, InstagramHandler
+from igtgbot.instagram_models import Media
 
 
 def post(count=1, video=False):

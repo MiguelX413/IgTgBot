@@ -18,7 +18,7 @@ from instagrapi.exceptions import (
     MediaNotFound,
     PleaseWaitFewMinutes,
 )
-from instagrapi.types import Media, UserShort
+from instagrapi.types import UserShort
 from media_fixtures import download_response
 from pydantic import HttpUrl
 from telegram import InputFile, InputMediaPhoto
@@ -26,6 +26,7 @@ from telegram.error import BadRequest, TimedOut
 
 from igtgbot.cache import Cache
 from igtgbot.instagram import InstagramHandler
+from igtgbot.instagram_models import Media
 
 
 def media():

@@ -43,7 +43,7 @@ MEDIA_RETENTION = 7 * 24 * 60 * 60
 MEDIA_DIR = "igtgbot-media"
 ```
 
-Commands upload downloaded media and reuse Telegram file IDs on repeat sends. Rejected IDs trigger another upload. Failed downloads refresh the URL once before falling back to URL sending. Inline results use file IDs or URLs, with text results when media previews are unavailable.
+Commands upload downloaded media and reuse Telegram file IDs on repeat sends. Music attached to photos and albums is sent as a separate audio reply with the track title and artist. Rejected IDs trigger another upload. Failed downloads refresh the URL once before falling back to URL sending. Inline results use file IDs or URLs, with text results when media previews are unavailable.
 
 `MEDIA_RETENTION` is measured from download time: `0` discards local files once prepared for upload, positive seconds retain them for that duration, and `None` keeps them forever. Expired files are cleaned up automatically; metadata and Telegram file IDs remain saved.
 

@@ -15,6 +15,7 @@ from telegram import (
     InlineQueryResultPhoto,
     InlineQueryResultVideo,
     InputFile,
+    InputMediaAudio,
     InputMediaPhoto,
     InputMediaVideo,
     InputTextMessageContent,
@@ -22,7 +23,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import MediaGroupLimit, MessageLimit
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import CallbackContext
 
 from igtgbot.captions import MediaCaptions, StoryCaptions, UserCaptions
@@ -90,12 +91,16 @@ class InstagramHandler:
 
     async def _prepare_media(
         self,
-        items: Sequence[tuple[str, InputMediaPhoto | InputMediaVideo]],
+        items: Sequence[
+            tuple[str, InputMediaPhoto | InputMediaVideo | InputMediaAudio]
+        ],
         *,
         use_cache: bool = True,
         refresh: Callable[[str, str], Awaitable[str | None]] | None = None,
-    ) -> tuple[list[InputMediaPhoto | InputMediaVideo], list[tuple[str, str]]]:
-        media = []
+    ) -> tuple[
+        list[InputMediaPhoto | InputMediaVideo | InputMediaAudio], list[tuple[str, str]]
+    ]:
+        media: list[InputMediaPhoto | InputMediaVideo | InputMediaAudio] = []
         cached_keys = []
         for asset, item in items:
             key = (item.type, asset)
@@ -136,22 +141,36 @@ class InstagramHandler:
                     )
             if file_id is not None:
                 cached_keys.append(key)
-            media.append(
-                type(item)(
+            prepared: InputMediaPhoto | InputMediaVideo | InputMediaAudio
+            if isinstance(item, InputMediaAudio):
+                prepared = InputMediaAudio(
+                    source, title=item.title, performer=item.performer
+                )
+            else:
+                prepared = type(item)(
                     media=source,
                     caption=item.caption,
                     caption_entities=item.caption_entities,
                 )
-            )
+            media.append(prepared)
         return media, cached_keys
 
     async def _deliver(
-        self, message: Message, media: Sequence[InputMediaPhoto | InputMediaVideo]
+        self,
+        message: Message,
+        media: Sequence[InputMediaPhoto | InputMediaVideo | InputMediaAudio],
     ) -> Sequence[Message]:
         if len(media) > 1:
             return await message.reply_media_group(media=media, do_quote=True)
         item = media[0]
-        if isinstance(item, InputMediaVideo):
+        if isinstance(item, InputMediaAudio):
+            reply = await message.reply_audio(
+                audio=item.media,
+                title=item.title,
+                performer=item.performer,
+                do_quote=True,
+            )
+        elif isinstance(item, InputMediaVideo):
             reply = await message.reply_video(
                 video=item.media,
                 caption=item.caption,
@@ -170,7 +189,9 @@ class InstagramHandler:
     async def _send_media(
         self,
         message: Message,
-        items: Sequence[tuple[str, InputMediaPhoto | InputMediaVideo]],
+        items: Sequence[
+            tuple[str, InputMediaPhoto | InputMediaVideo | InputMediaAudio]
+        ],
         *,
         refresh: Callable[[str, str], Awaitable[str | None]] | None = None,
     ) -> Sequence[Message]:
@@ -190,7 +211,10 @@ class InstagramHandler:
             )
             replies = await self._deliver(message, media)
         for (asset, item), reply in zip(items, replies, strict=True):
-            if isinstance(item, InputMediaVideo):
+            if isinstance(item, InputMediaAudio):
+                audio = getattr(reply, "audio", None)
+                file_id = audio.file_id if audio else None
+            elif isinstance(item, InputMediaVideo):
                 video = getattr(reply, "video", None)
                 file_id = video.file_id if video else None
             else:
@@ -390,7 +414,9 @@ class InstagramHandler:
         if media.media_type == 8:  # Album
             if not media.resources:
                 raise ValueError("Instagram carousel has no media items.")
-            media_group: list[tuple[str, InputMediaPhoto | InputMediaVideo]] = []
+            media_group: list[
+                tuple[str, InputMediaPhoto | InputMediaVideo | InputMediaAudio]
+            ] = []
             for counter, node in enumerate(media.resources):
                 short = post_captions.short_caption(counter)
                 if node.media_type == 2:
@@ -448,6 +474,28 @@ class InstagramHandler:
             await media_reply.reply_text(
                 long.text, entities=long.entities, do_quote=True
             )
+
+        if media_reply is not None and media.media_type in (1, 8):
+            music = (media.music_metadata or {}).get("music_info") or {}
+            track = music.get("music_asset_info") or {}
+            url = track.get("progressive_download_url")
+            if url:
+                audio = InputMediaAudio(
+                    url,
+                    title=track.get("title"),
+                    performer=track.get("display_artist"),
+                )
+                try:
+                    await self._send_media(
+                        media_reply,
+                        [(f"music:{media.pk}:{track.get('id') or url}", audio)],
+                        refresh=refresh,
+                    )
+                except TelegramError, MediaUnavailable:
+                    logger.warning("Could not send attached music")
+                    await media_reply.reply_text(
+                        "Attached music is unavailable right now.", do_quote=True
+                    )
 
     async def story_item(self, update: Update, context: CallbackContext) -> None:
         """Returns story items"""

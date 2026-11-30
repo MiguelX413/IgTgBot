@@ -5,9 +5,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from instagrapi.types import Media, UserShort
+from instagrapi.types import UserShort
 
 from igtgbot.instagram import InstagramHandler
+from igtgbot.instagram_models import Media
 
 
 class InstagramAccessTests(unittest.IsolatedAsyncioTestCase):

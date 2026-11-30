@@ -9,7 +9,6 @@ from time import monotonic, time
 from types import TracebackType
 
 import requests
-from instagrapi import Client
 from instagrapi.exceptions import (
     ClientConnectionError,
     ClientError,
@@ -20,9 +19,10 @@ from instagrapi.exceptions import (
     PleaseWaitFewMinutes,
     RateLimitError,
 )
-from instagrapi.types import Media, Story, User
+from instagrapi.types import Story, User
 
 from igtgbot.cache import Cache
+from igtgbot.instagram_models import Client, Media
 from igtgbot.login import login_user
 
 INSTAGRAM_CACHE_TTL = 600
@@ -296,6 +296,13 @@ class InstagramClient:
                     }
                 self.store.save_metadata(key, result.model_dump_json())
                 urls = {}
+                if kind == "media":
+                    music = (result.music_metadata or {}).get("music_info") or {}
+                    track = music.get("music_asset_info") or {}
+                    url = track.get("progressive_download_url")
+                    if url:
+                        music_asset = f"music:{result.pk}:{track.get('id') or url}"
+                        urls[("audio", music_asset)] = url
                 for node in nodes:
                     urls[("photo", f"{prefix}:{node.pk}")] = (
                         str(node.thumbnail_url) if node.thumbnail_url else None

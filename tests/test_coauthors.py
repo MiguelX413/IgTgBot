@@ -1,9 +1,10 @@
 import unittest
 
-from instagrapi.types import Media, UserShort
+from instagrapi.types import UserShort
 from test_caching import post
 
 from igtgbot.captions import MediaCaptions
+from igtgbot.instagram_models import Media
 
 
 class CoauthorTests(unittest.TestCase):
