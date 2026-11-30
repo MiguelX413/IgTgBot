@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 import logging
 
-from telegram import Update
+from telegram import BotCommand, Update
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     CallbackContext,
@@ -20,6 +21,21 @@ async def start(update: Update, context: CallbackContext) -> None:
     await update.message.reply_text("Hi, lmao", do_quote=True)
 
 
+async def set_commands(application: Application) -> None:
+    try:
+        await application.bot.set_my_commands(
+            [
+                BotCommand("start", "Start the bot"),
+                BotCommand("p", "Get an Instagram post by shortcode"),
+                BotCommand("storyitem", "Get an Instagram story by ID"),
+                BotCommand("profile", "Get an Instagram profile by username"),
+                BotCommand("profileid", "Get an Instagram profile by user ID"),
+            ]
+        )
+    except TelegramError as error:
+        logging.warning("Could not update the command menu: %s", error)
+
+
 def bot(
     token: str,
     ig_user: str | None,
@@ -29,7 +45,7 @@ def bot(
         InstagramHandler(ig_user, whitelist) as instagram_handler,
         ErrorHandler(whitelist) as error_handler,
     ):
-        application = Application.builder().token(token).build()
+        application = Application.builder().token(token).post_init(set_commands).build()
 
         application.add_error_handler(error_handler.error_handler)
 

@@ -7,8 +7,10 @@ from instagrapi.types import Media, Resource, UserShort
 from pydantic import HttpUrl
 from telegram import Message
 from telegram.constants import MessageEntityType
+from telegram.error import TelegramError
+from telegram.ext import Application, CommandHandler
 
-from igtgbot.bot import start
+from igtgbot.bot import bot, set_commands, start
 from igtgbot.formatted_text import FormattedText
 from igtgbot.instagram import InstagramHandler
 
@@ -71,3 +73,41 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("https://example.com/photo.jpg", text.entities[0].to_json())
         self.assertIn("https://example.com/other.jpg", text.entities[1].to_json())
+
+    async def test_command_menu_lists_supported_commands(self):
+        application = SimpleNamespace(bot=SimpleNamespace(set_my_commands=AsyncMock()))
+        await set_commands(application)
+        application.bot.set_my_commands.assert_awaited_once()
+        commands = application.bot.set_my_commands.await_args.args[0]
+        self.assertEqual(
+            [command.command for command in commands],
+            ["start", "p", "storyitem", "profile", "profileid"],
+        )
+        self.assertTrue(all(command.description for command in commands))
+
+    async def test_command_menu_failure_does_not_stop_startup(self):
+        application = SimpleNamespace(
+            bot=SimpleNamespace(
+                set_my_commands=AsyncMock(side_effect=TelegramError("offline"))
+            )
+        )
+        with self.assertLogs(level="WARNING") as logs:
+            await set_commands(application)
+        self.assertIn("Could not update the command menu", logs.output[0])
+
+    def test_startup_registers_command_menu_hook(self):
+        with (
+            patch("igtgbot.instagram.Client"),
+            patch.object(Application, "run_polling", autospec=True) as polling,
+        ):
+            bot("123456:test-token", None, {123})
+        application = polling.call_args.args[0]
+        self.assertIs(application.post_init, set_commands)
+        commands = {
+            command
+            for handlers in application.handlers.values()
+            for handler in handlers
+            if isinstance(handler, CommandHandler)
+            for command in handler.commands
+        }
+        self.assertEqual(commands, {"start", "p", "storyitem", "profile", "profileid"})
